@@ -470,6 +470,11 @@ function formatChanceLabel(pct) {
 
 async function runPredict(chargeQuota = true) {
   if (chargeQuota) {
+        const rankVal = Number(document.getElementById("rankInput")?.value || 0);
+    if (!rankVal || rankVal < 1) {
+      alert("कृपया पहले अपनी सही All India Rank दर्ज करें।");
+      return;
+    }
     const allowed = await consumeQueryOrBlock();
     if (!allowed) return;
   }
@@ -600,6 +605,26 @@ function resetChoiceScreen() {
   renderChoiceTable();
 }
 
+function resetPredictorScreen() {
+  const rankEl = document.getElementById("rankInput");
+  if (rankEl) rankEl.value = "";
+
+  const marginEl = document.getElementById("marginInput");
+  if (marginEl) marginEl.value = "";
+
+  const tbody = document.getElementById("resultBody");
+  if (tbody) tbody.innerHTML = "";
+
+  const statsBar = document.getElementById("statsBar");
+  if (statsBar) statsBar.innerHTML = "";
+
+  const emptyMsg = document.getElementById("predictorEmptyState");
+  if (emptyMsg) {
+    emptyMsg.textContent = "कृपया अपनी All India Rank भरें और 'प्रेडिक्ट करें' पर क्लिक करें।";
+  }
+}
+
+
 function autoBuildChoices() {
   resetChoiceScreen();
   if (!lastResults.length) runPredict(false);
@@ -643,6 +668,8 @@ document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click"
     return;
   }
   if (b.dataset.view === "choice") resetChoiceScreen();
+    if (b.dataset.view === "choice") resetChoiceScreen();
+  if (b.dataset.view === "predictor") resetPredictorScreen();
   switchView(b.dataset.view);
 }));
 
@@ -956,11 +983,12 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
     rawDataset = merged;
     document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
     renderRoundAnalytics();
-    await runPredict(false);
+    resetPredictorScreen();
   } else {
     document.getElementById("recordCount").textContent = "Data/data_2026_cleaned.json उपलब्ध नहीं";
   }
 })();
+
 
 (function initAdvancedMockTool() {
   const tbody = document.getElementById("mockTestsBody");
