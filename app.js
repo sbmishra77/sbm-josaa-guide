@@ -1,0 +1,1373 @@
+// 1) Firebase Config — अपना असली config यहाँ डालें
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyC-J9BiEPHMXmkHD44kziigcqOvz4HdXno",
+  authDomain: "sbm-jee-predictor-7669b.firebaseapp.com",
+  projectId: "sbm-jee-predictor-7669b",
+  storageBucket: "sbm-jee-predictor-7669b.firebasestorage.app",
+  messagingSenderId: "593282705080",
+  appId: "1:593282705080:web:0301f4bcd519ad9573f64d",
+  measurementId: "G-RE06QQPDV3"
+};
+
+// Testing / Launch Master Switch:
+// false = अभी सभी users के लिए FREE mode (testing के लिए)
+// true  = Paywall + 3 Free + paidQueryCredits + isPaid चालू
+const PAYWALL_STORAGE_KEY = "sbm_paywall_enabled";
+let PAYWALL_ENABLED = (() => {
+  try {
+    const saved = localStorage.getItem(PAYWALL_STORAGE_KEY);
+    return saved === null ? false : saved === "true";
+  } catch {
+    return false;
+  }
+})();
+
+const FREE_QUERY_LIMIT = 3;
+let db = null;
+let currentUser = null;
+let userProfile = { freeQueriesUsed: 0, paidQueryCredits: 0, isPaid: false };
+let isAdmin = false;
+let unsubscribeUserProfile = null;
+
+let rawDataset = [];
+let groupedTrends = [];
+let lastResults = [];
+let choiceList = [];
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function initFirebase() {
+  if (!window.firebase || FIREBASE_CONFIG.apiKey === "YOUR_API_KEY") return;
+  if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+  db = firebase.firestore();
+
+  firebase.auth().onAuthStateChanged(async (user) => {
+    currentUser = user;
+    const logoutBtn = document.getElementById("logoutBtn");
+    const openAuthBtn = document.getElementById("openAuthBtn");
+    if (logoutBtn) logoutBtn.style.display = user ? "inline-block" : "none";
+    if (openAuthBtn) openAuthBtn.textContent = user ? user.email : "Login / Account";
+
+    if (unsubscribeUserProfile) {
+      unsubscribeUserProfile();
+      unsubscribeUserProfile = null;
+    }
+
+    if (user) {
+      const ref = db.collection("users").doc(user.uid);
+      try {
+        const snap = await ref.get();
+        if (!snap.exists) {
+          await ref.set({
+            freeQueriesUsed: 0,
+            paidQueryCredits: 0,
+            isPaid: false,
+            email: user.email || ""
+          });
+        }
+      } catch (err) {
+        console.warn("User profile init warning:", err);
+      }
+
+      unsubscribeUserProfile = ref.onSnapshot((docSnap) => {
+        const data = docSnap.data() || {};
+        userProfile = {
+          freeQueriesUsed: Number(data.freeQueriesUsed || 0),
+          paidQueryCredits: Number(data.paidQueryCredits || 0),
+          isPaid: Boolean(data.isPaid)
+        };
+        updateQuotaUI();
+      });
+    } else {
+      const localUsed = Number(localStorage.getItem("sbm_guest_queries") || "0");
+      const localCredits = Number(localStorage.getItem("sbm_guest_credits") || "0");
+      userProfile = {
+        freeQueriesUsed: Number.isFinite(localUsed) ? localUsed : 0,
+        paidQueryCredits: Number.isFinite(localCredits) ? localCredits : 0,
+        isPaid: false
+      };
+      updateQuotaUI();
+    }
+
+    await checkAdminRole(user);
+
+  });
+}
+
+function updateQuotaUI() {
+  const quotaText = document.getElementById("quotaText");
+  const statusText = document.getElementById("userStatusText");
+  const freeLeft = Math.max(0, FREE_QUERY_LIMIT - Number(userProfile.freeQueriesUsed || 0));
+  const paidCredits = Math.max(0, Number(userProfile.paidQueryCredits || 0));
+
+  if (quotaText) {
+    if (!PAYWALL_ENABLED) {
+      quotaText.textContent = "FREE TESTING MODE";
+    } else if (userProfile.isPaid) {
+      quotaText.textContent = "UNLIMITED";
+    } else {
+      quotaText.textContent = `Free: ${freeLeft}/${FREE_QUERY_LIMIT} | Pack: ${paidCredits}`;
+    }
+  }
+
+  if (statusText) {
+    const modeLabel = PAYWALL_ENABLED ? "Paid/Quota Mode" : "Free Testing Mode";
+    if (currentUser) {
+      statusText.textContent = userProfile.isPaid
+        ? `VIP Paid Member (${modeLabel})`
+        : `Logged in: ${currentUser.email} (${modeLabel})`;
+    } else {
+      statusText.textContent = `Guest Mode (${modeLabel})`;
+    }
+  }
+
+  const toggleBtn = document.getElementById("adminTogglePaywallBtn");
+  if (toggleBtn) {
+    toggleBtn.textContent = PAYWALL_ENABLED
+      ? "Paywall: ON (Click to Turn OFF)"
+      : "Paywall: OFF (Click to Turn ON)";
+  }
+}
+
+async function checkAdminRole(user) {
+  isAdmin = false;
+  const adminBtn = document.getElementById("adminNavBtn");
+  const adminMsg = document.getElementById("adminStatusMsg");
+
+  if (!user || !db) {
+    if (adminBtn) adminBtn.style.display = "none";
+    if (adminMsg) adminMsg.textContent = "Admin verification pending... (Login required)";
+    return;
+  }
+
+  try {
+    const adminDoc = await db.collection("admins").doc(user.uid).get();
+    isAdmin = adminDoc.exists && adminDoc.data()?.active === true;
+  } catch (err) {
+    isAdmin = false;
+    if (adminMsg) adminMsg.textContent = `Admin check error: ${err.message}`;
+  }
+
+  if (adminBtn) adminBtn.style.display = isAdmin ? "block" : "none";
+  if (adminMsg) {
+    adminMsg.textContent = isAdmin
+      ? `Verified Admin: ${user.email} (UID: ${user.uid}) | Paywall=${PAYWALL_ENABLED ? "ON" : "OFF"}`
+      : "यह अकाउंट Admin के रूप में पंजीकृत नहीं है।";
+  }
+}
+
+async function setPaywallEnabled(enabled) {
+  PAYWALL_ENABLED = Boolean(enabled);
+  try {
+    localStorage.setItem(PAYWALL_STORAGE_KEY, String(PAYWALL_ENABLED));
+  } catch { /* ignore */ }
+
+  if (isAdmin && db && currentUser) {
+    try {
+      await db.collection("app_config").doc("access_control").set(
+        {
+          paywallEnabled: PAYWALL_ENABLED,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedBy: currentUser.uid
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn("Config sync warning:", err);
+    }
+  }
+
+  updateQuotaUI();
+  const statusEl = document.getElementById("adminStatusMsg");
+  if (statusEl) {
+    statusEl.textContent = PAYWALL_ENABLED
+      ? "Paywall चालू (ON) हो गया — Free(3) + Pack(+3) + VIP लागू।"
+      : "Paywall बंद (OFF) हो गया — अभी सभी users के लिए FREE testing चालू है।";
+  }
+}
+
+async function setStudentPaidStatus(uid, isPaid) {
+  if (!isAdmin || !db || !uid) return;
+  await db.collection("users").doc(uid).set(
+    {
+      isPaid: Boolean(isPaid),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      updatedBy: currentUser.uid
+    },
+    { merge: true }
+  );
+  if (currentUser && currentUser.uid === uid) {
+    userProfile.isPaid = Boolean(isPaid);
+    updateQuotaUI();
+  }
+  const statusEl = document.getElementById("adminStatusMsg");
+  if (statusEl) {
+    statusEl.textContent = `UID ${uid} के लिए Paid Rights = ${Boolean(isPaid)} अपडेट हो गया।`;
+  }
+}
+
+async function addStudentQueryPack(uid, packSize = 3, utrRef = "") {
+  if (!isAdmin || !db || !uid) return;
+  const userRef = db.collection("users").doc(uid);
+  const inc = Number(packSize) || 3;
+  let updatedCredits = 0;
+
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(userRef);
+    const currentCredits = snap.exists ? Number(snap.data()?.paidQueryCredits || 0) : 0;
+    updatedCredits = currentCredits + inc;
+    tx.set(
+      userRef,
+      {
+        paidQueryCredits: updatedCredits,
+        lastPaymentUtr: utrRef || "manual-admin",
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        updatedBy: currentUser.uid
+      },
+      { merge: true }
+    );
+  });
+
+  if (currentUser && currentUser.uid === uid) {
+    userProfile.paidQueryCredits = updatedCredits;
+    updateQuotaUI();
+  }
+
+  const statusEl = document.getElementById("adminStatusMsg");
+  if (statusEl) {
+    statusEl.textContent = `UID ${uid} को +${inc} Queries मिल गईं (Total Pack Credits: ${updatedCredits})।`;
+  }
+}
+
+function openModal(mode = "auth") {
+  const authSec = document.getElementById("authSection");
+  const paySec = document.getElementById("paywallSection");
+  const msg = document.getElementById("authMsg");
+  const modal = document.getElementById("authModal");
+
+  if (authSec) authSec.style.display = mode === "auth" ? "block" : "none";
+  if (paySec) paySec.style.display = mode === "paywall" ? "block" : "none";
+  if (msg) msg.textContent = "";
+  if (modal) modal.classList.add("open");
+}
+
+function closeModal() {
+  document.getElementById("authModal")?.classList.remove("open");
+}
+
+async function consumeQueryOrBlock() {
+  // जब तक आप Paywall चालू नहीं करेंगे, testing के लिए सब FREE रहेगा
+  if (!PAYWALL_ENABLED) return true;
+
+  // VIP / Unlimited members
+  if (userProfile.isPaid) return true;
+
+  // 1) Free queries quota (3)
+  const freeUsed = Number(userProfile.freeQueriesUsed || 0);
+  if (freeUsed < FREE_QUERY_LIMIT) {
+    userProfile.freeQueriesUsed = freeUsed + 1;
+    if (currentUser && db) {
+      try {
+        await db.collection("users").doc(currentUser.uid).set(
+          { freeQueriesUsed: userProfile.freeQueriesUsed },
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn("Free quota save warning:", err);
+      }
+    } else {
+      localStorage.setItem("sbm_guest_queries", String(userProfile.freeQueriesUsed));
+    }
+    updateQuotaUI();
+    return true;
+  }
+
+  // 2) Paid query pack credits (+3 pack)
+  const paidCredits = Number(userProfile.paidQueryCredits || 0);
+  if (paidCredits > 0) {
+    const nextCredits = paidCredits - 1;
+    userProfile.paidQueryCredits = nextCredits;
+    if (currentUser && db) {
+      try {
+        await db.collection("users").doc(currentUser.uid).runTransaction(async (tx) => {
+          const ref = db.collection("users").doc(currentUser.uid);
+          const snap = await tx.get(ref);
+          const liveCredits = snap.exists ? Number(snap.data()?.paidQueryCredits || 0) : paidCredits;
+          const finalCredits = Math.max(0, liveCredits - 1);
+          userProfile.paidQueryCredits = finalCredits;
+          tx.set(ref, { paidQueryCredits: finalCredits }, { merge: true });
+        });
+      } catch (err) {
+        console.warn("Paid credit deduct warning:", err);
+      }
+    } else {
+      localStorage.setItem("sbm_guest_credits", String(userProfile.paidQueryCredits));
+    }
+    updateQuotaUI();
+    return true;
+  }
+
+  // 3) Quota khatam -> Paywall
+  openModal("paywall");
+  return false;
+}
+
+function detectYear(row, fallbackYear = 2026) {
+  if (row.year) return Number(row.year);
+  const src = String(row.source_file || "");
+  const m = src.match(/(202\d)/);
+  return m ? Number(m[1]) : fallbackYear;
+}
+
+function normalizeRows(raw, fallbackYear = 2026) {
+  return raw
+    .map((r) => {
+      const orVal = Number(r.opening_rank ?? r["Opening Rank"]);
+      const crVal = Number(r.closing_rank ?? r["Closing Rank"]);
+      const hasOr = Number.isFinite(orVal);
+      const hasCr = Number.isFinite(crVal);
+      let low = hasOr ? orVal : null;
+      let high = hasCr ? crVal : null;
+      if (hasOr && hasCr && orVal > crVal) {
+        low = crVal;
+        high = orVal;
+      }
+      return {
+        year: detectYear(r, fallbackYear),
+        round: Number(r.round ?? r.ROUND) || "",
+        institute: String(r.institute ?? r.Institute ?? "").trim(),
+        program: String(r.program ?? r["Academic Program Name"] ?? "").trim(),
+        quota: String(r.quota ?? r.Quota ?? "").trim(),
+        seat_type: String(r.seat_type ?? r["Seat Type"] ?? "").trim(),
+        gender: String(r.gender ?? r.Gender ?? "").trim(),
+        or: low,
+        cr: high
+      };
+    })
+    .filter((x) => x.institute && x.cr !== null);
+}
+
+async function parseDatasetFiles(files, fallbackYear = 2026) {
+  let mergedNormalized = [];
+  let rawExportRows = [];
+
+  for (const file of files) {
+    const lower = file.name.toLowerCase();
+    const m = file.name.match(/(202\d)/);
+    const yr = m ? Number(m[1]) : fallbackYear;
+
+    let rows = [];
+    if (lower.endsWith(".json")) {
+      const parsed = JSON.parse(await file.text());
+      if (!Array.isArray(parsed)) throw new Error(`${file.name} का रूट Array होना चाहिए।`);
+      rows = parsed;
+    } else if (lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".csv")) {
+      if (!window.XLSX) {
+        throw new Error("Excel parser (XLSX) लोड नहीं हुआ। इंटरनेट/CDN चेक करें।");
+      }
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: "array" });
+      const firstSheetName = workbook.SheetNames[0];
+      const sheet = workbook.Sheets[firstSheetName];
+      rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+    } else {
+      throw new Error(`${file.name} समर्थित नहीं है। कृपया .xlsx, .xls, .csv या .json चुनें।`);
+    }
+
+    const normalized = normalizeRows(rows, yr).map((r) => ({ ...r, year: r.year || yr }));
+    mergedNormalized = mergedNormalized.concat(normalized);
+    rawExportRows = rawExportRows.concat(normalized);
+  }
+
+  return { normalized: mergedNormalized, rawExportRows };
+}
+
+
+function buildMultiYearIndex(rows, yearFilter = "ALL", roundFilter = "ALL") {
+  const filteredRows = rows.filter((r) => {
+    if (yearFilter !== "ALL" && String(r.year) !== String(yearFilter)) return false;
+    if (roundFilter !== "ALL" && String(r.round) !== String(roundFilter)) return false;
+    return true;
+  });
+
+  const map = new Map();
+  for (const r of filteredRows) {
+    const key = `${r.institute}||${r.program}||${r.quota}||${r.seat_type}||${r.gender}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        institute: r.institute,
+        program: r.program,
+        quota: r.quota,
+        seat_type: r.seat_type,
+        gender: r.gender,
+        byYear: new Map()
+      });
+    }
+    const entry = map.get(key);
+    const prev = entry.byYear.get(r.year);
+    if (!prev || r.cr > prev.cr) {
+      entry.byYear.set(r.year, { cr: r.cr, or: r.or, round: r.round });
+    }
+  }
+
+  const yearsPresent = [...new Set(rows.map((r) => r.year))].sort();
+  const metaEl = document.getElementById("yearMetaNote");
+  if (metaEl) {
+    metaEl.textContent =
+      `उपलब्ध वर्ष: ${yearsPresent.join(", ")} | फ़िल्टर: Year=${yearFilter}, Round=${roundFilter}`;
+  }
+
+  groupedTrends = [...map.values()].map((g) => {
+    const yearEntries = [...g.byYear.entries()].sort((a, b) => a[0] - b[0]);
+    const avgCr = Math.round(yearEntries.reduce((s, [, v]) => s + v.cr, 0) / yearEntries.length);
+    const latest = yearEntries[yearEntries.length - 1][1];
+    const earliest = yearEntries[0][1];
+    let trend = "Stable";
+    const orEntries = yearEntries.map(([, v]) => v.or).filter((v) => Number.isFinite(v));
+    const avgOr = orEntries.length
+      ? Math.round(orEntries.reduce((s, v) => s + v, 0) / orEntries.length)
+      : null;
+
+    if (yearEntries.length >= 2) {
+      if (latest.cr > earliest.cr * 1.05) trend = "Relaxing ↑";
+      else if (latest.cr < earliest.cr * 0.95) trend = "Tighter ↓";
+    }
+    return {
+      ...g,
+      avgCr,
+      avgOr,
+      latestOr: latest.or ?? null,
+      latestCr: latest.cr,
+      yearsCount: yearEntries.length,
+      yearsLabel: yearEntries.map(([y]) => y).join("-"),
+      trend
+    };
+  });
+
+  populateChoiceSelectors();
+}
+
+function calcProbability(rank, avgCr, margin) {
+  if (rank <= avgCr * 0.78) return { pct: 92, label: "Safe", cls: "high" };
+  if (rank <= avgCr * 0.95) return { pct: 76, label: "Safe", cls: "high" };
+  if (rank <= avgCr) return { pct: 55, label: "Moderate", cls: "mid" };
+  if (rank <= avgCr + margin * 0.5) return { pct: 32, label: "Dream", cls: "low" };
+  if (rank <= avgCr + margin) return { pct: 14, label: "Dream", cls: "low" };
+  return { pct: 4, label: "Low Shot", cls: "low" };
+}
+
+function formatChanceLabel(pct) {
+  const safePct = Number(pct) || 0;
+  return `${safePct}% Chance`;
+}
+
+async function runPredict(chargeQuota = true) {
+  if (chargeQuota) {
+    const allowed = await consumeQueryOrBlock();
+    if (!allowed) return;
+  }
+
+  const rank = Number(document.getElementById("rankInput").value) || 0;
+  const yearVal = document.getElementById("yearSelect")?.value || "ALL";
+  const roundVal = document.getElementById("roundSelect")?.value || "ALL";
+  const quotaVal = document.getElementById("quotaSelect").value;
+  const seatVal = document.getElementById("seatSelect").value;
+  const genderVal = document.getElementById("genderSelect").value;
+  const margin = Number(document.getElementById("marginInput").value) || 0;
+
+  buildMultiYearIndex(rawDataset, yearVal, roundVal);
+
+  const matches = [];
+  for (const g of groupedTrends) {
+    if (quotaVal !== "ALL" && g.quota.toLowerCase() !== quotaVal.toLowerCase()) continue;
+    if (seatVal !== "ALL" && g.seat_type.toLowerCase() !== seatVal.toLowerCase()) continue;
+    if (genderVal !== "ALL" && g.gender.toLowerCase() !== genderVal.toLowerCase()) continue;
+    if (rank > g.avgCr + margin) continue;
+
+    const prob = calcProbability(rank, g.avgCr, margin);
+    matches.push({ ...g, probPct: prob.pct, tag: prob.label, probCls: prob.cls });
+  }
+
+  matches.sort((a, b) => b.probPct - a.probPct || a.avgCr - b.avgCr);
+  lastResults = matches;
+  renderResults(matches);
+  renderChoiceTable();
+}
+
+function renderResults(rows) {
+  const highChance = rows.filter((r) => r.probPct >= 70).length;
+  const midChance = rows.filter((r) => r.probPct >= 45 && r.probPct < 70).length;
+  const lowChance = rows.filter((r) => r.probPct < 45).length;
+
+  document.getElementById("statsBar").innerHTML = `
+    <span class="badge">कुल विकल्प: ${rows.length}</span>
+    <span class="badge safe">High Probability (70%+): ${highChance}</span>
+    <span class="badge mod">Moderate Probability (45–69%): ${midChance}</span>
+    <span class="badge dream">Low Probability (&lt;45%): ${lowChance}</span>
+  `;
+
+  const tbody = document.getElementById("resultBody");
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="10">इस रैंक/फ़िल्टर पर कोई विकल्प नहीं मिला।</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows.slice(0, 250).map((r, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><span class="prob-pill ${escapeHtml(r.probCls)}">${escapeHtml(r.probPct)}%</span></td>
+      <td><span class="tag ${escapeHtml(r.probCls)}">${escapeHtml(formatChanceLabel(r.probPct))}</span></td>
+      <td>${escapeHtml(r.institute)}</td>
+      <td>${escapeHtml(r.program)}</td>
+      <td>${escapeHtml(r.quota)} / ${escapeHtml(r.seat_type)}</td>
+      <td>${r.avgOr ? Number(r.avgOr).toLocaleString() : "-"}</td>
+      <td>${r.latestCr ? Number(r.latestCr).toLocaleString() : "-"}</td>
+      <td>${Number(r.avgCr).toLocaleString()}</td>
+      <td>${escapeHtml(r.trend)} (${escapeHtml(r.yearsLabel)})</td>
+    </tr>
+  `).join("");
+}
+
+function populateChoiceSelectors() {
+  const insts = [...new Set(groupedTrends.map((g) => g.institute))].sort();
+  const instSel = document.getElementById("choiceInstituteSelect");
+  if (!instSel) return;
+  const prevInst = instSel.value;
+  instSel.innerHTML = insts.map((x) => `<option value="${escapeHtml(x)}">${escapeHtml(x)}</option>`).join("");
+  if (prevInst && insts.includes(prevInst)) instSel.value = prevInst;
+  updateProgramSelector();
+}
+
+function updateProgramSelector() {
+  const inst = document.getElementById("choiceInstituteSelect")?.value;
+  const progSel = document.getElementById("choiceProgramSelect");
+  if (!inst || !progSel) return;
+  const progs = [...new Set(groupedTrends.filter((g) => g.institute === inst).map((g) => g.program))].sort();
+  progSel.innerHTML = progs.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
+}
+
+function renderChoiceTable() {
+  const rank = Number(document.getElementById("rankInput").value) || 0;
+  const margin = Number(document.getElementById("marginInput").value) || 0;
+  const quotaVal = document.getElementById("quotaSelect").value;
+  const seatVal = document.getElementById("seatSelect").value;
+  const genderVal = document.getElementById("genderSelect").value;
+
+  const tbody = document.getElementById("choiceBody");
+  if (!tbody) return;
+  if (!choiceList.length) {
+    tbody.innerHTML = `<tr><td colspan="5">ऊपर से Institute और Branch चुनकर Add Choice दबाएँ, या Auto-Build Ideal Order चलाएँ।</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = choiceList.map((c, idx) => {
+    const match = groupedTrends.find(
+      (g) =>
+        g.institute === c.institute &&
+        g.program === c.program &&
+        (quotaVal === "ALL" || g.quota.toLowerCase() === quotaVal.toLowerCase()) &&
+        (seatVal === "ALL" || g.seat_type.toLowerCase() === seatVal.toLowerCase()) &&
+        (genderVal === "ALL" || g.gender.toLowerCase() === genderVal.toLowerCase())
+    ) || groupedTrends.find((g) => g.institute === c.institute && g.program === c.program);
+
+    const avgCr = match ? match.avgCr : null;
+    const prob = avgCr ? calcProbability(rank, avgCr, margin) : { pct: 0, label: "No Data", cls: "low" };
+    const statusText = avgCr ? formatChanceLabel(prob.pct) : "No Data";
+
+    return `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${escapeHtml(c.institute)}</td>
+        <td>${escapeHtml(c.program)}</td>
+        <td>${avgCr ? Number(avgCr).toLocaleString() : "-"}</td>
+        <td><span class="prob-pill ${escapeHtml(prob.cls)}">${escapeHtml(statusText)}</span></td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function resetChoiceScreen() {
+  choiceList = [];
+  const tbody = document.getElementById("choiceBody");
+  if (tbody) tbody.innerHTML = "";
+  renderChoiceTable();
+}
+
+function autoBuildChoices() {
+  resetChoiceScreen();
+  if (!lastResults.length) runPredict(false);
+  const lowProb = lastResults.filter((r) => r.probPct < 45).slice(0, 12);
+  const midProb = lastResults.filter((r) => r.probPct >= 45 && r.probPct < 72).slice(0, 15);
+  const highProb = lastResults.filter((r) => r.probPct >= 72).slice(0, 12);
+  choiceList = [...lowProb, ...midProb, ...highProb].map((r) => ({
+    institute: r.institute,
+    program: r.program
+  }));
+  renderChoiceTable();
+}
+
+
+function renderRoundAnalytics() {
+  const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  rawDataset.forEach((r) => { if (counts[r.round] !== undefined) counts[r.round] += 1; });
+  const maxVal = Math.max(1, ...Object.values(counts));
+  const box = document.getElementById("roundBars");
+  if (!box) return;
+  box.innerHTML = Object.entries(counts).map(([round, count]) => `
+    <div class="bar-row">
+      <div class="bar-meta"><span>Round ${escapeHtml(round)}</span><span>${Number(count).toLocaleString()} records</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${((count / maxVal) * 100).toFixed(1)}%"></div></div>
+    </div>
+  `).join("");
+}
+
+function switchView(viewName) {
+  document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === viewName));
+  document.querySelectorAll(".view").forEach((s) => s.classList.toggle("active", s.id === `view-${viewName}`));
+  document.getElementById("sidebar")?.classList.remove("open");
+}
+
+// Event Listeners
+document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.view === "admin" && !isAdmin) {
+    openModal("auth");
+    const msg = document.getElementById("authMsg");
+    if (msg) msg.textContent = "Admin Panel के लिए Admin अकाउंट से लॉगिन करें।";
+    return;
+  }
+  if (b.dataset.view === "choice") resetChoiceScreen();
+  switchView(b.dataset.view);
+}));
+
+document.getElementById("menuToggle")?.addEventListener("click", () => document.getElementById("sidebar")?.classList.toggle("open"));
+document.getElementById("jumpChoiceBtn")?.addEventListener("click", () => {
+  resetChoiceScreen();
+  switchView("choice");
+});
+document.getElementById("runBtn")?.addEventListener("click", () => runPredict(true));
+document.getElementById("choiceInstituteSelect")?.addEventListener("change", updateProgramSelector);
+document.getElementById("addChoiceBtn")?.addEventListener("click", () => {
+  choiceList.push({
+    institute: document.getElementById("choiceInstituteSelect").value,
+    program: document.getElementById("choiceProgramSelect").value
+  });
+  renderChoiceTable();
+});
+document.getElementById("autoChoiceBtn")?.addEventListener("click", autoBuildChoices);
+document.getElementById("printBtn")?.addEventListener("click", () => window.print());
+
+document.getElementById("exportCsvBtn")?.addEventListener("click", () => {
+  if (!lastResults.length) return;
+  const lines = ["Priority,Prob_Pct,Category,Institute,Program,Quota,Seat_Type,Avg_CR,Trend"];
+  lastResults.forEach((r, i) => lines.push([i + 1, r.probPct, r.tag, r.institute, r.program, r.quota, r.seat_type, r.avgCr, r.trend].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")));
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "SBM_MultiYear_Predictions.csv";
+  a.click();
+});
+
+document.getElementById("exportChoiceCsvBtn")?.addEventListener("click", () => {
+  const rank = Number(document.getElementById("rankInput").value) || 0;
+  const margin = Number(document.getElementById("marginInput").value) || 0;
+  const lines = ["Choice_No,Institute,Program,Avg_CR,Probability_Pct,Status"];
+  choiceList.forEach((c, i) => {
+    const g = groupedTrends.find((x) => x.institute === c.institute && x.program === c.program);
+    const p = g ? calcProbability(rank, g.avgCr, margin) : { pct: 0, label: "No Data" };
+    lines.push([i + 1, c.institute, c.program, g ? g.avgCr : "", p.pct, p.label].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
+  });
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "SBM_Choice_Filling_Order.csv";
+  a.click();
+});
+
+// Auth Modal Events
+document.getElementById("openAuthBtn")?.addEventListener("click", () => openModal("auth"));
+document.getElementById("openAdminLoginBtn")?.addEventListener("click", () => {
+  openModal("auth");
+  const msg = document.getElementById("authMsg");
+  if (msg) msg.textContent = "Admin ईमेल/पासवर्ड या Google से लॉगिन करें।";
+});
+document.getElementById("closeModalBtn")?.addEventListener("click", closeModal);
+
+document.getElementById("loginBtn")?.addEventListener("click", async () => {
+  if (!db) return;
+  try {
+    await firebase.auth().signInWithEmailAndPassword(authEmail.value, authPassword.value);
+    closeModal();
+  } catch (e) { authMsg.textContent = e.message; }
+});
+document.getElementById("signupBtn")?.addEventListener("click", async () => {
+  if (!db) return;
+  try {
+    await firebase.auth().createUserWithEmailAndPassword(authEmail.value, authPassword.value);
+    closeModal();
+  } catch (e) { authMsg.textContent = e.message; }
+});
+document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
+  if (!db) return;
+  try {
+    await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider());
+    closeModal();
+  } catch (e) { authMsg.textContent = e.message; }
+});
+document.getElementById("logoutBtn")?.addEventListener("click", () => firebase.auth().signOut());
+document.getElementById("payNowBtn")?.addEventListener("click", async () => {
+  authMsg.textContent = "मैन्युअल UPI QR से ₹100 भेजें और नीचे UTR दर्ज करें (या Admin से +3 Queries पैक लें)।";
+});
+
+// Admin Panel Events
+document.getElementById("adminUploadBtn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("adminStatusMsg");
+  if (!isAdmin) {
+    if (statusEl) statusEl.textContent = "केवल Verified Admin ही डेटा अपलोड कर सकता है।";
+    return;
+  }
+
+  const fileInput = document.getElementById("adminJsonFile");
+  const yearVal = Number(document.getElementById("adminYearInput")?.value) || 2026;
+  const files = fileInput?.files ? [...fileInput.files] : [];
+
+  if (!files.length) {
+    if (statusEl) statusEl.textContent = "कृपया कम से कम एक Excel (.xlsx/.xls), CSV या JSON फ़ाइल चुनें।";
+    return;
+  }
+
+  try {
+    if (statusEl) statusEl.textContent = "फ़ाइल पढ़ी जा रही है और JSON में बदली जा रही है...";
+    const { normalized } = await parseDatasetFiles(files, yearVal);
+
+    if (!normalized.length) {
+      throw new Error("फ़ाइल में मान्य cutoff rows नहीं मिलीं (Institute/Closing Rank कॉलम चेक करें)।");
+    }
+
+    rawDataset = normalized;
+    document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
+    renderRoundAnalytics();
+    await runPredict(false);
+
+    if (db && currentUser) {
+      await db.collection("dataset_meta").doc(`year_${yearVal}`).set(
+        {
+          year: yearVal,
+          files: files.map((f) => f.name),
+          sourceType: "excel-or-json-auto-converted",
+          recordsCount: normalized.length,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedBy: currentUser.uid
+        },
+        { merge: true }
+      );
+    }
+
+    if (statusEl) {
+      statusEl.textContent = `सफल: ${normalized.length.toLocaleString()} रिकॉर्ड्स लोड हो गए। (ज़रूरत हो तो JSON डाउनलोड करें)`;
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `अपलोड त्रुटि: ${err.message}`;
+  }
+});
+
+// Excel/CSV/JSON को सीधे cleaned JSON फ़ाइल में डाउनलोड करने के लिए
+document.getElementById("adminDownloadJsonBtn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("adminStatusMsg");
+  const fileInput = document.getElementById("adminJsonFile");
+  const yearVal = Number(document.getElementById("adminYearInput")?.value) || 2026;
+  const files = fileInput?.files ? [...fileInput.files] : [];
+
+  if (!files.length) {
+    if (statusEl) statusEl.textContent = "पहले Excel या CSV फ़ाइल चुनें।";
+    return;
+  }
+
+  try {
+    const { rawExportRows } = await parseDatasetFiles(files, yearVal);
+    const blob = new Blob([JSON.stringify(rawExportRows, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `data_${yearVal}_cleaned.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    if (statusEl) {
+      statusEl.textContent = `data_${yearVal}_cleaned.json तैयार (${rawExportRows.length.toLocaleString()} रिकॉर्ड्स)।`;
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `JSON कन्वर्ज़न त्रुटि: ${err.message}`;
+  }
+});
+
+document.getElementById("adminGrantPaidBtn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("adminStatusMsg");
+  const uid = document.getElementById("adminStudentUid")?.value.trim();
+  if (!isAdmin) return (statusEl.textContent = "पहले Admin अकाउंट से लॉगिन करें।");
+  if (!uid) return (statusEl.textContent = "कृपया Student UID डालें।");
+  try {
+    await setStudentPaidStatus(uid, true);
+  } catch (err) {
+    statusEl.textContent = `Rights अपडेट नहीं हो सके: ${err.message}`;
+  }
+});
+
+document.getElementById("adminRevokePaidBtn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("adminStatusMsg");
+  const uid = document.getElementById("adminStudentUid")?.value.trim();
+  if (!isAdmin) return (statusEl.textContent = "पहले Admin अकाउंट से लॉगिन करें।");
+  if (!uid) return (statusEl.textContent = "कृपया Student UID डालें।");
+  try {
+    await setStudentPaidStatus(uid, false);
+  } catch (err) {
+    statusEl.textContent = `Rights हटाए नहीं जा सके: ${err.message}`;
+  }
+});
+
+document.getElementById("adminTogglePaywallBtn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("adminStatusMsg");
+  if (!isAdmin) {
+    if (statusEl) statusEl.textContent = "पहले Admin अकाउंट से लॉगिन करें।";
+    return;
+  }
+  await setPaywallEnabled(!PAYWALL_ENABLED);
+});
+
+// Admin: Add +3 Queries Pack (₹100 UPI manual verification)
+document.getElementById("adminAddPackBtn")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("adminStatusMsg");
+  const uid = document.getElementById("adminStudentUid")?.value.trim();
+  const utr = document.getElementById("adminUtrInput")?.value.trim() || "";
+
+  if (!isAdmin) {
+    if (statusEl) statusEl.textContent = "पहले Admin अकाउंट से लॉगिन करें।";
+    return;
+  }
+  if (!uid) {
+    if (statusEl) statusEl.textContent = "कृपया Student UID डालें।";
+    return;
+  }
+
+  try {
+    await addStudentQueryPack(uid, 3, utr);
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Pack जोड़ने में त्रुटि: ${err.message}`;
+  }
+});
+
+
+const adminAddMockPdfBtn = document.getElementById("adminAddMockPdfBtn");
+if (adminAddMockPdfBtn) {
+  adminAddMockPdfBtn.addEventListener("click", async () => {
+    const uid = document.getElementById("adminStudentUid")?.value.trim();
+    const utr = document.getElementById("adminUtrInput")?.value.trim() || "";
+    const statusEl = document.getElementById("adminStatusMsg");
+
+    if (!isAdmin || !db || !currentUser) {
+      if (statusEl) statusEl.textContent = "पहले Admin अकाउंट से लॉगिन करें।";
+      return;
+    }
+    if (!uid) {
+      if (statusEl) statusEl.textContent = "कृपया Student UID डालें।";
+      return;
+    }
+
+    try {
+      const userRef = db.collection("users").doc(uid);
+      let updatedPdfCredits = 0;
+
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(userRef);
+        const currentCredits = snap.exists ? Number(snap.data()?.mockPdfCredits || 0) : 0;
+        updatedPdfCredits = currentCredits + 1;
+        tx.set(
+          userRef,
+          {
+            mockPdfCredits: updatedPdfCredits,
+            lastMockPaymentUtr: utr || "manual-admin",
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            updatedBy: currentUser.uid
+          },
+          { merge: true }
+        );
+      });
+
+      if (statusEl) {
+        statusEl.textContent = `UID ${uid} के लिए +1 Mock PDF Credit जुड़ गया (Total: ${updatedPdfCredits})।`;
+      }
+    } catch (err) {
+      console.error("Mock PDF Credit Error:", err);
+      if (statusEl) {
+        statusEl.textContent = `त्रुटि: ${err?.message || err}`;
+      }
+    }
+  });
+}
+
+// Student: Submit UTR request to Firestore (zero-cost queue for Admin review)
+document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
+  const utrEl = document.getElementById("payUtrInput");
+  const msgEl = document.getElementById("utrStatusMsg");
+  const utr = utrEl?.value.trim() || "";
+
+  if (!currentUser || !db) {
+    if (msgEl) msgEl.textContent = "कृपया पहले Login करें ताकि आपका UID रिकॉर्ड हो सके।";
+    return;
+  }
+  if (utr.length < 6) {
+    if (msgEl) msgEl.textContent = "कृपया सही UTR / Transaction Ref नंबर डालें।";
+    return;
+  }
+
+  try {
+    await db.collection("payment_requests").add({
+      uid: currentUser.uid,
+      email: currentUser.email || "",
+      amount: 100,
+      packQueries: 3,
+      utr,
+      status: "pending",
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    if (utrEl) utrEl.value = "";
+    if (msgEl) msgEl.textContent = "UTR दर्ज हो गया। वेरिफ़िकेशन के बाद +3 Queries जुड़ जाएँगी।";
+  } catch (err) {
+    if (msgEl) msgEl.textContent = `दर्ज नहीं हो सका: ${err.message}`;
+  }
+});
+
+(async function init() {
+  initFirebase();
+  const candidateYears = [2026, 2025, 2024, 2023, 2022];
+  let merged = [];
+  for (const yr of candidateYears) {
+    try {
+      const res = await fetch(`Data/data_${yr}_cleaned.json`);
+      if (!res.ok) continue;
+      merged = merged.concat(normalizeRows(await res.json(), yr));
+    } catch { /* ignore missing year */ }
+  }
+  if (merged.length) {
+    rawDataset = merged;
+    document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
+    renderRoundAnalytics();
+    await runPredict(false);
+  } else {
+    document.getElementById("recordCount").textContent = "Data/data_2026_cleaned.json उपलब्ध नहीं";
+  }
+})();
+
+(function initAdvancedMockTool() {
+  const tbody = document.getElementById("mockTestsBody");
+  const addRowBtn = document.getElementById("addMockRowBtn");
+  const analyzeBtn = document.getElementById("runMockAnalysisBtn");
+  const pdfBtn = document.getElementById("downloadMockPdfBtn");
+  const unlockBtn = document.getElementById("unlockMockPdfBtn");
+  const paymentBox = document.getElementById("mockPaymentBox");
+  const resultBox = document.getElementById("mockAnalysisResult");
+
+  if (!tbody) return;
+
+  function createRow(name = "", p = "", c = "", m = "", rank = "") {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input type="text" class="mt-name" value="${escapeHtml(name)}" placeholder="उदा. RBTS-01" style="width:110px;" /></td>
+      <td><input type="number" class="mt-p" min="-25" max="100" value="${p}" style="width:70px;" /></td>
+      <td><input type="number" class="mt-c" min="-25" max="100" value="${c}" style="width:70px;" /></td>
+      <td><input type="number" class="mt-m" min="-25" max="100" value="${m}" style="width:70px;" /></td>
+      <td class="mt-total">-</td>
+      <td><input type="number" class="mt-rank" min="1" value="${rank}" style="width:70px;" /></td>
+      <td class="mt-gap">-</td>
+      <td><button type="button" class="btn secondary mt-del">✕</button></td>
+    `;
+    tbody.appendChild(tr);
+  }
+
+  // शुरुआत में 3 टेस्ट रोज़ (पहला सैंपल, बाक़ी दो खाली)
+  createRow("RBTS-01", 49, 90, 37, 5);
+  createRow("RBTS-02", "", "", "", "");
+  createRow("RBTS-03", "", "", "", "");
+
+  function computeSummary() {
+    const target = Number(document.getElementById("mockTargetScore")?.value || 170);
+    const rows = [...tbody.querySelectorAll("tr")];
+    let count = 0, sumP = 0, sumC = 0, sumM = 0, sumT = 0, bestT = -999, bestRank = Infinity;
+
+    rows.forEach((tr) => {
+      const pVal = tr.querySelector(".mt-p")?.value;
+      const cVal = tr.querySelector(".mt-c")?.value;
+      const mVal = tr.querySelector(".mt-m")?.value;
+      if (pVal === "" && cVal === "" && mVal === "") {
+        tr.querySelector(".mt-total").textContent = "-";
+        tr.querySelector(".mt-gap").textContent = "-";
+        return;
+      }
+      const p = Number(pVal || 0);
+      const c = Number(cVal || 0);
+      const m = Number(mVal || 0);
+      const total = p + c + m;
+      const gap = total - target;
+      const rank = Number(tr.querySelector(".mt-rank")?.value || 0);
+
+      tr.querySelector(".mt-total").textContent = total;
+      tr.querySelector(".mt-gap").textContent = gap >= 0 ? `+${gap}` : `${gap}`;
+
+      count++;
+      sumP += p;
+      sumC += c;
+      sumM += m;
+      sumT += total;
+      if (total > bestT) bestT = total;
+      if (rank > 0 && rank < bestRank) bestRank = rank;
+    });
+
+    if (!count) {
+      if (resultBox) resultBox.innerHTML = "कृपया कम से कम एक टेस्ट के अंक दर्ज करें।";
+      return null;
+    }
+
+    const avgP = (sumP / count).toFixed(1);
+    const avgC = (sumC / count).toFixed(1);
+    const avgM = (sumM / count).toFixed(1);
+    const avgT = (sumT / count).toFixed(1);
+    const avgGap = (avgT - target).toFixed(1);
+
+    const weakest =
+      Number(avgP) <= Number(avgC) && Number(avgP) <= Number(avgM)
+        ? "Physics"
+        : Number(avgC) <= Number(avgP) && Number(avgC) <= Number(avgM)
+        ? "Chemistry"
+        : "Mathematics";
+
+    const strongest =
+      Number(avgP) >= Number(avgC) && Number(avgP) >= Number(avgM)
+        ? "Physics"
+        : Number(avgC) >= Number(avgP) && Number(avgC) >= Number(avgM)
+        ? "Chemistry"
+        : "Mathematics";
+
+    const student = (document.getElementById("mockStudentName")?.value || "Student").trim();
+    if (resultBox) {
+      resultBox.innerHTML = `
+        <p><strong>Student:</strong> ${escapeHtml(student)} | <strong>Tests Reviewed:</strong> ${count}</p>
+        <p><strong>Average Score:</strong> ${avgT} / 300 (${((avgT / 300) * 100).toFixed(2)}%) | <strong>Avg Gap to ${target}:</strong> ${avgGap >= 0 ? "+" : ""}${avgGap}</p>
+        <p><strong>Subject Averages:</strong> Physics ${avgP} | Chemistry ${avgC} | Maths ${avgM}</p>
+        <p><strong>Highest Score:</strong> ${bestT} | <strong>Best Batch Rank:</strong> ${bestRank < Infinity ? bestRank : "-"}</p>
+        <p><strong>Strength:</strong> ${strongest} | <strong>Highest-Priority Improvement:</strong> ${weakest}</p>
+      `;
+    }
+
+    return { count, avgT, avgP, avgC, avgM, bestT, bestRank, weakest, strongest };
+  }
+
+  function buildPrintReport() {
+    const reportEl = document.getElementById("mockPrintReport");
+    if (!reportEl || !tbody) return;
+
+    const studentName = (document.getElementById("mockStudentName")?.value || "Student").trim();
+    const targetScore = Number(document.getElementById("mockTargetScore")?.value || 170);
+    const rows = [...tbody.querySelectorAll("tr")];
+
+    const records = [];
+    rows.forEach((tr, idx) => {
+      const name = tr.querySelector(".mt-name")?.value?.trim() || `Test-${idx + 1}`;
+      const pVal = tr.querySelector(".mt-p")?.value;
+      const cVal = tr.querySelector(".mt-c")?.value;
+      const mVal = tr.querySelector(".mt-m")?.value;
+      const rankRaw = tr.querySelector(".mt-rank")?.value;
+      if (pVal === "" && cVal === "" && mVal === "") return;
+
+      const p = Number(pVal || 0);
+      const c = Number(cVal || 0);
+      const m = Number(mVal || 0);
+      const total = p + c + m;
+      const pct = ((total / 300) * 100).toFixed(2);
+      const gap = total - targetScore;
+      const rank = rankRaw !== "" ? Number(rankRaw) : null;
+      records.push({ name, p, c, m, total, pct, rank, gap });
+    });
+
+    if (!records.length) return;
+
+    const n = records.length;
+    const sumP = records.reduce((s, r) => s + r.p, 0);
+    const sumC = records.reduce((s, r) => s + r.c, 0);
+    const sumM = records.reduce((s, r) => s + r.m, 0);
+    const sumT = records.reduce((s, r) => s + r.total, 0);
+    const avgT = (sumT / n).toFixed(1);
+    const avgPct = ((sumT / (n * 300)) * 100).toFixed(2);
+    const avgGap = (Number(avgT) - targetScore).toFixed(1);
+
+    const ranks = records.map((r) => r.rank).filter((x) => Number.isFinite(x) && x > 0);
+    const avgRank = ranks.length ? (ranks.reduce((a, b) => a + b, 0) / ranks.length).toFixed(1) : "-";
+    const bestRank = ranks.length ? Math.min(...ranks) : "-";
+
+    const bestTest = records.reduce((a, b) => (b.total > a.total ? b : a), records[0]);
+    const lowestTest = records.reduce((a, b) => (b.total < a.total ? b : a), records[0]);
+
+    const rangeInfo = (key) => {
+      const vals = records.map((r) => r[key]);
+      return {
+        min: Math.min(...vals),
+        max: Math.max(...vals),
+        avg: (vals.reduce((a, b) => a + b, 0) / n).toFixed(1)
+      };
+    };
+    const phy = rangeInfo("p");
+    const chem = rangeInfo("c");
+    const math = rangeInfo("m");
+
+    const subjects = [
+      { name: "Physics", avg: Number(phy.avg), info: phy },
+      { name: "Chemistry", avg: Number(chem.avg), info: chem },
+      { name: "Mathematics", avg: Number(math.avg), info: math }
+    ].sort((a, b) => a.avg - b.avg);
+
+    const weakestSub = subjects[0];
+    const strongestSub = subjects[2];
+
+    let biggestJump = null;
+    let biggestDrop = null;
+    for (let i = 1; i < records.length; i++) {
+      const diff = records[i].total - records[i - 1].total;
+      if (!biggestJump || diff > biggestJump.diff) {
+        biggestJump = { from: records[i - 1].name, to: records[i].name, diff };
+      }
+      if (!biggestDrop || diff < biggestDrop.diff) {
+        biggestDrop = { from: records[i - 1].name, to: records[i].name, diff };
+      }
+    }
+
+    const m1 = Math.min(targetScore, Math.max(150, Math.round(Number(avgT) + 7)));
+    const m2 = Math.min(targetScore, Math.max(m1 + 10, Math.round((Number(avgT) + targetScore) / 2)));
+
+    const testRowsHtml = records
+      .map(
+        (r) => `
+          <tr>
+            <td>${escapeHtml(r.name)}</td>
+            <td>${r.p}</td>
+            <td>${r.c}</td>
+            <td>${r.m}</td>
+            <td><strong>${r.total}</strong></td>
+            <td>${r.pct}%</td>
+            <td>${r.rank ?? "-"}</td>
+            <td>${r.gap >= 0 ? `+${r.gap}` : r.gap}</td>
+          </tr>
+        `
+      )
+      .join("");
+
+    const seqText = records.map((r) => `${r.name}: ${r.total}`).join(" → ");
+    const todayStr = new Date().toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric"
+    });
+
+    reportEl.innerHTML = `
+      <div class="mpr-header">
+        <div class="mpr-kicker">JEE MAIN MOCK TEST REVIEW • ACADEMIC SESSION 2026–27</div>
+        <h1>ACADEMIC PERFORMANCE ANALYSIS</h1>
+        <p><strong>Student:</strong> ${escapeHtml(studentName)} &nbsp;|&nbsp; <strong>Target Benchmark:</strong> ${targetScore}/300 &nbsp;|&nbsp; <strong>Date:</strong> ${todayStr}</p>
+        <p class="mpr-brand">Prepared by: Dr. S. B. Mishra (संकलन - डॉ. एस. बी. मिश्रा) | AG-2, SGSITS, Indore</p>
+      </div>
+
+      <section class="mpr-sec">
+        <h2>1. Executive Summary</h2>
+        <p>
+          <strong>${escapeHtml(studentName)}</strong> has completed <strong>${n}</strong> mock test(s) with an aggregate score of
+          <strong>${sumT}/${n * 300}</strong> (<strong>${avgPct}%</strong>) and an average of <strong>${avgT}/300</strong>.
+          Peak performance was recorded in <strong>${escapeHtml(bestTest.name)}</strong> (<strong>${bestTest.total}/300</strong>),
+          while the strongest priority for score stability is <strong>${weakestSub.name}</strong> (avg <strong>${weakestSub.avg}/100</strong>).
+        </p>
+        <div class="mpr-kpi-grid">
+          <div class="mpr-kpi"><span>Tests Reviewed</span><strong>${n}</strong></div>
+          <div class="mpr-kpi"><span>Average Score</span><strong>${avgT}/300</strong></div>
+          <div class="mpr-kpi"><span>Highest Score</span><strong>${bestTest.total}/300</strong></div>
+          <div class="mpr-kpi"><span>Best Batch Rank</span><strong>${bestRank}</strong></div>
+          <div class="mpr-kpi"><span>Avg Batch Rank</span><strong>${avgRank}</strong></div>
+          <div class="mpr-kpi"><span>Avg Gap vs ${targetScore}</span><strong>${Number(avgGap) >= 0 ? `+${avgGap}` : avgGap}</strong></div>
+        </div>
+      </section>
+
+      <section class="mpr-sec">
+        <h2>2. Test-wise Performance Record</h2>
+        <table class="mpr-table">
+          <thead>
+            <tr>
+              <th>Test Name</th><th>Phy</th><th>Chem</th><th>Maths</th><th>Total</th><th>%</th><th>Rank</th><th>Gap vs ${targetScore}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${testRowsHtml}
+            <tr class="mpr-avg-row">
+              <td><strong>Average (${n} Tests)</strong></td>
+              <td><strong>${phy.avg}</strong></td>
+              <td><strong>${chem.avg}</strong></td>
+              <td><strong>${math.avg}</strong></td>
+              <td><strong>${avgT}</strong></td>
+              <td><strong>${avgPct}%</strong></td>
+              <td><strong>${avgRank}</strong></td>
+              <td><strong>${Number(avgGap) >= 0 ? `+${avgGap}` : avgGap}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="mpr-sec page-break">
+        <h2>3. Subject-wise Diagnostic Analysis</h2>
+        <div class="mpr-card">
+          <h3>Physics — ${weakestSub.name === "Physics" ? "Highest-Priority Improvement Area" : strongestSub.name === "Physics" ? "Primary Strength" : "Developing Subject"}</h3>
+          <p><strong>Average:</strong> ${phy.avg}/100 &nbsp;|&nbsp; <strong>Range:</strong> ${phy.min} to ${phy.max}</p>
+          <p><strong>Recommendation:</strong> Classify every lost mark into concept gap, formula recall, calculation, or time pressure. Maintain an error-and-formula log and prioritize accuracy before attempt volume.</p>
+        </div>
+        <div class="mpr-card">
+          <h3>Chemistry — ${strongestSub.name === "Chemistry" ? "Current Strength (Protect Consistency)" : weakestSub.name === "Chemistry" ? "Highest-Priority Improvement Area" : "Moderate / Variable"}</h3>
+          <p><strong>Average:</strong> ${chem.avg}/100 &nbsp;|&nbsp; <strong>Range:</strong> ${chem.min} to ${chem.max}</p>
+          <p><strong>Recommendation:</strong> Lock NCERT/reaction recall with spaced revision and short mixed tests so paper-to-paper drops are minimized without cutting Physics remediation time.</p>
+        </div>
+        <div class="mpr-card">
+          <h3>Mathematics — ${strongestSub.name === "Mathematics" ? "Current Strength" : weakestSub.name === "Mathematics" ? "Highest-Priority Improvement Area" : "Encouraging / Speed-Sensitive"}</h3>
+          <p><strong>Average:</strong> ${math.avg}/100 &nbsp;|&nbsp; <strong>Range:</strong> ${math.min} to ${math.max}</p>
+          <p><strong>Recommendation:</strong> Track question-selection discipline and time-boxed sets. Revisit high-scoring tests to replicate successful chapter rotation.</p>
+        </div>
+      </section>
+
+      <section class="mpr-sec">
+        <h2>4. Test Trend &amp; Consistency</h2>
+        <p><strong>Sequence:</strong> ${escapeHtml(seqText)}</p>
+        <p>
+          <strong>Lowest Test:</strong> ${escapeHtml(lowestTest.name)} (${lowestTest.total}/300).
+          ${biggestJump ? `<strong>Largest Jump:</strong> ${escapeHtml(biggestJump.from)} → ${escapeHtml(biggestJump.to)} (${biggestJump.diff >= 0 ? "+" : ""}${biggestJump.diff}).` : ""}
+          ${biggestDrop ? `<strong>Sharpest Dip:</strong> ${escapeHtml(biggestDrop.from)} → ${escapeHtml(biggestDrop.to)} (${biggestDrop.diff}).` : ""}
+        </p>
+        <p><strong>Guidance:</strong> Evaluate progress using 3-test rolling averages rather than single-paper spikes or dips.</p>
+      </section>
+
+      <section class="mpr-sec">
+        <h2>5. Target Analysis &amp; Milestones (Goal: ${targetScore}+)</h2>
+        <table class="mpr-table">
+          <thead><tr><th>Stage</th><th>Benchmark</th><th>Focus</th></tr></thead>
+          <tbody>
+            <tr><td>Present Average</td><td>${avgT}/300</td><td>Baseline established across ${n} test(s)</td></tr>
+            <tr><td>Milestone 1</td><td>${m1}+/300</td><td>Repeatable floor by cutting avoidable errors</td></tr>
+            <tr><td>Milestone 2</td><td>${m2}+/300</td><td>Lift ${weakestSub.name} baseline while holding ${strongestSub.name}</td></tr>
+            <tr><td>Target Benchmark</td><td>${targetScore}+/300</td><td>Consistent exam-day readiness</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="mpr-sec page-break">
+        <h2>6. Recommended Action Plan &amp; Weekly Review Dashboard</h2>
+        <ul>
+          <li><strong>Post-Test Audit:</strong> Re-solve incorrect, guessed, and skipped questions without solutions; tag root cause.</li>
+          <li><strong>Daily Balance:</strong> Give extra focused block to <strong>${weakestSub.name}</strong> plus timed mixed practice in the other two subjects.</li>
+          <li><strong>Weekly Dashboard:</strong> Track (1) 3-test average, (2) ${weakestSub.name} score &amp; error tags, (3) ${strongestSub.name} variance, (4) batch rank in comparable tests, (5) re-attempt accuracy on old mistakes.</li>
+        </ul>
+      </section>
+
+      <section class="mpr-sec">
+        <h2>7. Overall Academic Assessment</h2>
+        <p>
+          <strong>Mentor's Note:</strong> ${escapeHtml(studentName)} shows clear upside (peak ${bestTest.total}/300). Convert test attempts into structured error correction so strong days become the norm.
+        </p>
+      </section>
+
+      <section class="mpr-sec">
+        <h2>8. Data Notes &amp; Limitations</h2>
+        <p class="mpr-muted">
+          Generated solely from user-entered mock scores in SBM JEE College Predictor. Chapter-wise accuracy, attempt counts, time-per-question, and percentile estimates require separate coaching logs.
+        </p>
+      </section>
+    `;
+  }
+
+  addRowBtn?.addEventListener("click", () => createRow());
+  tbody.addEventListener("click", (e) => {
+    if (e.target.classList.contains("mt-del")) {
+      e.target.closest("tr")?.remove();
+    }
+  });
+  analyzeBtn?.addEventListener("click", computeSummary);
+
+  // ₹100 PDF Gate: mockPdfCredits > 0 या isPaid हो तो 1 क्रेडिट घटाकर प्रिंट, वरना QR बॉक्स
+  pdfBtn?.addEventListener("click", async () => {
+    const summary = computeSummary();
+    if (!summary) return;
+    buildPrintReport();
+
+    const credits = Number(userProfile?.mockPdfCredits || 0);
+    const canPrint = Boolean(userProfile?.isPaid) || credits > 0;
+
+    if (!canPrint) {
+      if (paymentBox) {
+        paymentBox.style.display = "flex";
+        paymentBox.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+
+    if (!userProfile?.isPaid && currentUser && db) {
+      try {
+        const userRef = db.collection("users").doc(currentUser.uid);
+        await db.runTransaction(async (tx) => {
+          const snap = await tx.get(userRef);
+          const live = snap.exists ? Number(snap.data()?.mockPdfCredits || 0) : 0;
+          const next = Math.max(0, live - 1);
+          userProfile.mockPdfCredits = next;
+          tx.set(userRef, { mockPdfCredits: next }, { merge: true });
+        });
+      } catch (err) {
+        console.warn("Mock PDF credit deduct warning:", err);
+      }
+    }
+
+    if (paymentBox) paymentBox.style.display = "none";
+    window.print();
+  });
+
+  // वेरिफ़ाइड/प्रिंट PDF ट्रिगर
+  unlockBtn?.addEventListener("click", () => {
+    const summary = computeSummary();
+    if (!summary) return;
+    buildPrintReport();
+    if (paymentBox) paymentBox.style.display = "none";
+    window.print();
+  });
+})();
+
+(function initSidebarViews() {
+  function openViewByName(viewName) {
+    if (!viewName) return;
+    const views = document.querySelectorAll(".view");
+    let matched = false;
+
+    views.forEach((sec) => {
+      const isMatch = sec.id === `view-${viewName}`;
+      sec.classList.toggle("active", isMatch);
+      sec.style.display = isMatch ? "block" : "none";
+      if (isMatch) matched = true;
+    });
+
+    if (!matched) return;
+
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-view") === viewName);
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const navBtn = e.target.closest("[data-view]");
+    if (!navBtn) return;
+    const viewName = navBtn.getAttribute("data-view");
+    if (viewName === "admin" && !isAdmin) return;
+    e.preventDefault();
+    openViewByName(viewName);
+  });
+})();
