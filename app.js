@@ -777,10 +777,61 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
       throw new Error("फ़ाइल में मान्य cutoff rows नहीं मिलीं (Institute/Closing Rank कॉलम चेक करें)।");
     }
 
-    rawDataset = normalized;
+        // जिन राउंड्स की फ़ाइल आई है, उसी साल के सिर्फ़ उन्हीं राउंड्स को बदलें; बाकी राउंड्स और बाकी साल सुरक्षित रहें
+    const uploadRounds = new Set(
+      normalized.map((r) => String(r.round ?? "").trim()).filter(Boolean)
+    );
+
+    const baseRows = uploadRounds.size
+      ? rawDataset.filter(
+          (r) =>
+            !(
+              Number(r.year) === Number(yearVal) &&
+              uploadRounds.has(String(r.round ?? "").trim())
+            )
+        )
+      : rawDataset;
+
+    const makeKey = (r) =>
+      [
+        Number(r.year) || yearVal,
+        String(r.institute ?? "").trim(),
+        String(r.program ?? "").trim(),
+        String(r.quota ?? "").trim(),
+        String(r.seat_type ?? "").trim(),
+        String(r.gender ?? "").trim(),
+        String(r.or ?? "").trim(),
+        String(r.cr ?? "").trim()
+      ].join("||");
+
+    const mergedMap = new Map();
+    for (const r of baseRows) {
+      mergedMap.set(makeKey(r), r);
+    }
+
+    let addedOrUpdatedCount = 0;
+    let duplicateSkippedCount = 0;
+
+    for (const r of normalized) {
+      const key = makeKey(r);
+      if (mergedMap.has(key)) {
+        duplicateSkippedCount++;
+      } else {
+        addedOrUpdatedCount++;
+      }
+      mergedMap.set(key, r);
+    }
+
+    rawDataset = [...mergedMap.values()];
     document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
     renderRoundAnalytics();
-    await runPredict(false);
+
+    const rankVal = Number(document.getElementById("rankInput")?.value || 0);
+    if (rankVal > 0) {
+      await runPredict(false);
+    }
+
+    const yearTotalCount = rawDataset.filter((r) => Number(r.year) === Number(yearVal)).length;
 
     if (db && currentUser) {
       await db.collection("dataset_meta").doc(`year_${yearVal}`).set(
@@ -788,7 +839,9 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
           year: yearVal,
           files: files.map((f) => f.name),
           sourceType: "excel-or-json-auto-converted",
-          recordsCount: normalized.length,
+          uploadedBatchCount: normalized.length,
+          recordsCount: yearTotalCount,
+          totalMergedRecords: rawDataset.length,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
           updatedBy: currentUser.uid
         },
@@ -797,7 +850,9 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
     }
 
     if (statusEl) {
-      statusEl.textContent = `सफल: ${normalized.length.toLocaleString()} रिकॉर्ड्स लोड हो गए। (ज़रूरत हो तो JSON डाउनलोड करें)`;
+      statusEl.textContent =
+        `सफल: ${yearVal} के ${addedOrUpdatedCount.toLocaleString()} रिकॉर्ड्स जुड़े ` +
+        `(Duplicates skipped: ${duplicateSkippedCount.toLocaleString()} | ${yearVal} Total: ${yearTotalCount.toLocaleString()} | Dataset: ${rawDataset.length.toLocaleString()})।`;
     }
   } catch (err) {
     if (statusEl) statusEl.textContent = `अपलोड त्रुटि: ${err.message}`;
@@ -818,14 +873,31 @@ document.getElementById("adminDownloadJsonBtn")?.addEventListener("click", async
 
   try {
     const { rawExportRows } = await parseDatasetFiles(files, yearVal);
-    const blob = new Blob([JSON.stringify(rawExportRows, null, 2)], { type: "application/json" });
+    const uniqueExportMap = new Map();
+    for (const r of rawExportRows) {
+      const key = [
+        r.year,
+        r.round,
+        r.institute,
+        r.program,
+        r.quota,
+        r.seat_type,
+        r.gender,
+        r.or ?? "",
+        r.cr ?? ""
+      ].join("||");
+      uniqueExportMap.set(key, r);
+    }
+    const cleanExportRows = [...uniqueExportMap.values()];
+
+    const blob = new Blob([JSON.stringify(cleanExportRows, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `data_${yearVal}_cleaned.json`;
     a.click();
     URL.revokeObjectURL(a.href);
     if (statusEl) {
-      statusEl.textContent = `data_${yearVal}_cleaned.json तैयार (${rawExportRows.length.toLocaleString()} रिकॉर्ड्स)।`;
+      statusEl.textContent = `data_${yearVal}_cleaned.json तैयार (${cleanExportRows.length.toLocaleString()} unique रिकॉर्ड्स)।`;
     }
   } catch (err) {
     if (statusEl) statusEl.textContent = `JSON कन्वर्ज़न त्रुटि: ${err.message}`;
