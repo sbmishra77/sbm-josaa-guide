@@ -468,9 +468,93 @@ function formatChanceLabel(pct) {
   return `${safePct}% Chance`;
 }
 
+const DEFAULT_ROUNDS_BY_YEAR = {
+  2026: [1, 2, 3, 4, 5],
+  2025: [1, 2, 3, 4, 5, 6],
+  2024: [1, 2, 3, 4, 5],
+  2023: [1, 2, 3, 4, 5, 6],
+  2022: [1, 2, 3, 4, 5, 6]
+};
+
+const ROUND_LABELS = {
+  1: "Round 1 (First)",
+  2: "Round 2 (Second)",
+  3: "Round 3 (Third)",
+  4: "Round 4 (Fourth)",
+  5: "Round 5 (Fifth)",
+  6: "Round 6 (Sixth)"
+};
+
+function normalizeRoundNum(val) {
+  if (typeof val === "number") return val;
+  const s = String(val ?? "").trim().toLowerCase();
+  const wordMap = {
+    first: 1,
+    second: 2,
+    third: 3,
+    fourth: 4,
+    fifth: 5,
+    sixth: 6
+  };
+  if (wordMap[s]) return wordMap[s];
+  const match = s.match(/(\d+)/);
+  return match ? Number(match[1]) : null;
+}
+
+function syncRoundOptionsForYear() {
+  const yearEl = document.getElementById("yearSelect");
+  const roundEl = document.getElementById("roundSelect");
+  if (!yearEl || !roundEl) return;
+
+  const selectedYear = yearEl.value;
+  const prevRound = roundEl.value;
+  const roundSet = new Set();
+
+  if (Array.isArray(rawDataset) && rawDataset.length) {
+    for (const r of rawDataset) {
+      if (selectedYear !== "ALL" && String(r.year) !== String(selectedYear)) continue;
+      const n = normalizeRoundNum(r.round);
+      if (Number.isInteger(n) && n > 0) roundSet.add(n);
+    }
+  }
+
+  let rounds = [...roundSet].sort((a, b) => a - b);
+  if (!rounds.length && selectedYear !== "ALL") {
+    rounds = DEFAULT_ROUNDS_BY_YEAR[Number(selectedYear)] || [];
+  }
+
+  const allLabel =
+    selectedYear !== "ALL"
+      ? `सभी राउंड (1–${rounds.length || 5})`
+      : "सभी राउंड";
+
+  roundEl.innerHTML = `<option value="ALL">${escapeHtml(allLabel)}</option>`;
+  for (const r of rounds) {
+    const opt = document.createElement("option");
+    opt.value = String(r);
+    opt.textContent = ROUND_LABELS[r] || `Round ${r}`;
+    roundEl.appendChild(opt);
+  }
+
+  const canKeep = [...roundEl.options].some((o) => o.value === prevRound);
+  roundEl.value = canKeep ? prevRound : "ALL";
+}
+
+function bindDynamicYearRoundSync() {
+  const yearEl = document.getElementById("yearSelect");
+  if (!yearEl || yearEl.dataset.roundSyncBound) return;
+  yearEl.dataset.roundSyncBound = "1";
+  yearEl.addEventListener("change", () => {
+    syncRoundOptionsForYear();
+  });
+}
+
 async function runPredict(chargeQuota = true) {
+  bindDynamicYearRoundSync();
+  syncRoundOptionsForYear();
+
   if (chargeQuota) {
-        const rankVal = Number(document.getElementById("rankInput")?.value || 0);
+    const rankVal = Number(document.getElementById("rankInput")?.value || 0);
     if (!rankVal || rankVal < 1) {
       alert("कृपया पहले अपनी सही All India Rank दर्ज करें।");
       return;
@@ -479,13 +563,13 @@ async function runPredict(chargeQuota = true) {
     if (!allowed) return;
   }
 
-  const rank = Number(document.getElementById("rankInput").value) || 0;
+  const rank = Number(document.getElementById("rankInput")?.value || 0);
   const yearVal = document.getElementById("yearSelect")?.value || "ALL";
   const roundVal = document.getElementById("roundSelect")?.value || "ALL";
-  const quotaVal = document.getElementById("quotaSelect").value;
-  const seatVal = document.getElementById("seatSelect").value;
-  const genderVal = document.getElementById("genderSelect").value;
-  const margin = Number(document.getElementById("marginInput").value) || 0;
+  const quotaVal = document.getElementById("quotaSelect")?.value || "ALL";
+  const seatVal = document.getElementById("seatSelect")?.value || "ALL";
+  const genderVal = document.getElementById("genderSelect")?.value || "ALL";
+  const margin = Number(document.getElementById("marginInput")?.value || 0);
 
   buildMultiYearIndex(rawDataset, yearVal, roundVal);
 
@@ -777,24 +861,29 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
       throw new Error("फ़ाइल में मान्य cutoff rows नहीं मिलीं (Institute/Closing Rank कॉलम चेक करें)।");
     }
 
-        // जिन राउंड्स की फ़ाइल आई है, उसी साल के सिर्फ़ उन्हीं राउंड्स को बदलें; बाकी राउंड्स और बाकी साल सुरक्षित रहें
-    const uploadRounds = new Set(
-      normalized.map((r) => String(r.round ?? "").trim()).filter(Boolean)
-    );
-
-    const baseRows = uploadRounds.size
-      ? rawDataset.filter(
-          (r) =>
-            !(
-              Number(r.year) === Number(yearVal) &&
-              uploadRounds.has(String(r.round ?? "").trim())
-            )
-        )
-      : rawDataset;
+    const normalizeRoundKey = (val) => {
+      if (typeof normalizeRoundNum === "function") {
+        const n = normalizeRoundNum(val);
+        if (Number.isInteger(n) && n > 0) return String(n);
+      }
+      const s = String(val ?? "").trim().toLowerCase();
+      const map = {
+        first: "1",
+        second: "2",
+        third: "3",
+        fourth: "4",
+        fifth: "5",
+        sixth: "6"
+      };
+      if (map[s]) return map[s];
+      const match = s.match(/(\d+)/);
+      return match ? match[1] : s;
+    };
 
     const makeKey = (r) =>
       [
         Number(r.year) || yearVal,
+        normalizeRoundKey(r.round),
         String(r.institute ?? "").trim(),
         String(r.program ?? "").trim(),
         String(r.quota ?? "").trim(),
@@ -804,9 +893,15 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
         String(r.cr ?? "").trim()
       ].join("||");
 
+    // पहले से लोडेड पूरा डेटा सुरक्षित रखें; नया डेटा आगे मर्ज करें और डुप्लीकेट स्किप करें
     const mergedMap = new Map();
-    for (const r of baseRows) {
-      mergedMap.set(makeKey(r), r);
+    const existingRows = Array.isArray(rawDataset) ? rawDataset : [];
+
+    for (const r of existingRows) {
+      const key = makeKey(r);
+      if (!mergedMap.has(key)) {
+        mergedMap.set(key, r);
+      }
     }
 
     let addedOrUpdatedCount = 0;
@@ -816,15 +911,18 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
       const key = makeKey(r);
       if (mergedMap.has(key)) {
         duplicateSkippedCount++;
-      } else {
-        addedOrUpdatedCount++;
+        continue;
       }
       mergedMap.set(key, r);
+      addedOrUpdatedCount++;
     }
 
     rawDataset = [...mergedMap.values()];
     document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
     renderRoundAnalytics();
+    if (typeof syncRoundOptionsForYear === "function") {
+      syncRoundOptionsForYear();
+    }
 
     const rankVal = Number(document.getElementById("rankInput")?.value || 0);
     if (rankVal > 0) {
@@ -858,6 +956,7 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
     if (statusEl) statusEl.textContent = `अपलोड त्रुटि: ${err.message}`;
   }
 });
+
 
 // Excel/CSV/JSON को सीधे cleaned JSON फ़ाइल में डाउनलोड करने के लिए
 document.getElementById("adminDownloadJsonBtn")?.addEventListener("click", async () => {
