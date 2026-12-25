@@ -304,7 +304,8 @@
             </div>
           </div>
         </section>
-        <!-- VIEW 6: ADMIN PANEL -->
+
+<!-- VIEW 6: ADMIN PANEL -->
         <section class="view" id="view-admin">
           <div class="panel">
             <h2>Admin Control Center (Data &amp; User Rights)</h2>
@@ -318,11 +319,10 @@
                 <input type="number" id="adminYearInput" value="2026" />
               </div>
               <div class="field">
-<label for="adminJsonFile">Dataset Upload (Excel .xlsx/.xls, CSV या JSON)</label>
-<input type="file" id="adminJsonFile" accept=".xlsx,.xls,.csv,.json" multiple />
-<button type="button" class="btn secondary" id="adminDownloadJsonBtn">Convert &amp; Download JSON</button>
-
-            </div>
+                <label for="adminJsonFile">Dataset Upload (Excel .xlsx/.xls, CSV या JSON)</label>
+                <input type="file" id="adminJsonFile" accept=".xlsx,.xls,.csv,.json" multiple />
+                <button type="button" class="btn secondary" id="adminDownloadJsonBtn">Convert &amp; Download JSON</button>
+              </div>
               <div class="field">
                 <label for="adminStudentUid">Student UID (Firebase Auth UID)</label>
                 <input type="text" id="adminStudentUid" placeholder="उदा. aBcDeFg12345" />
@@ -343,6 +343,40 @@
             </div>
 
             <p class="note" id="adminStatusMsg">Admin verification pending...</p>
+          </div>
+
+          <div class="panel" id="adminDashboardPanel" style="margin-top: 20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <div>
+                <h3>Live Student &amp; Traffic Dashboard</h3>
+                <p class="muted-sm">लॉगिन करने वाले स्टूडेंट्स, उनकी UID, विज़िट काउंट और Paid Status (यहाँ से सीधे ON/OFF करें)।</p>
+              </div>
+              <button type="button" class="btn secondary" id="adminRefreshDashboardBtn" onclick="loadAdminDashboard()">Refresh Dashboard</button>
+            </div>
+
+            <div id="trafficSummaryBar" style="display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 16px;">
+              <span class="badge" id="statUniqueVisitors">Unique Visitors: 0</span>
+              <span class="badge" id="statTotalVisits">Total Visits: 0</span>
+              <span class="badge" id="statPaidUsers">Paid Students: 0</span>
+            </div>
+
+            <div style="overflow-x:auto;">
+              <table class="data-table" id="adminUsersTable">
+                <thead>
+                  <tr>
+                    <th>Email / Name</th>
+                    <th>UID</th>
+                    <th>Visits</th>
+                    <th>Queries Used</th>
+                    <th>Paid Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="adminUsersBody">
+                  <tr><td colspan="6">Admin लॉगिन के बाद डेटा दिखेगा...</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
 
