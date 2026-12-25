@@ -52,51 +52,46 @@ async function trackUserAndVisit(user) {
   const isNewSessionVisit = !sessionStorage.getItem(sessionKey);
 
   try {
+    let isFirstEverUser = false;
+
     await db.runTransaction(async (tx) => {
-      const userSnap = await tx.get(ref);
-      const statsSnap = await tx.get(statsRef);
+      const snap = await tx.get(ref);
+      const prev = snap.exists ? snap.data() : {};
+      isFirstEverUser = !snap.exists;
 
-      const prevUser = userSnap.exists ? userSnap.data() : {};
-      const prevStats = statsSnap.exists
-        ? statsSnap.data()
-        : { totalVisits: 0, uniqueVisitors: 0 };
-
-      const isFirstEverUser = !userSnap.exists;
-      const nextVisitCount = Number(prevUser.visitCount || 0) + (isNewSessionVisit ? 1 : 0);
+      const nextVisitCount = Number(prev.visitCount || 0) + (isNewSessionVisit ? 1 : 0);
 
       tx.set(
         ref,
         {
           uid: user.uid,
-          email: user.email || prevUser.email || "",
-          displayName: user.displayName || prevUser.displayName || "",
-          freeQueriesUsed: Number(prevUser.freeQueriesUsed || 0),
-          paidQueryCredits: Number(prevUser.paidQueryCredits || 0),
-          isPaid: Boolean(prevUser.isPaid),
+          email: (user.email || prev.email || "").trim(),
+          displayName: user.displayName || prev.displayName || "",
+          role: prev.role || "student",
+          freeQueriesUsed: Number(prev.freeQueriesUsed || 0),
+          paidQueryCredits: Number(prev.paidQueryCredits || 0),
+          isPaid: Boolean(prev.isPaid),
           visitCount: nextVisitCount,
-          lastLoginAt: firebase.firestore.FieldValue.serverTimestamp()
+          lastLoginAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         },
         { merge: true }
       );
-
-      if (isNewSessionVisit) {
-        tx.set(
-          statsRef,
-          {
-            totalVisits: Number(prevStats.totalVisits || 0) + 1,
-            uniqueVisitors: Number(prevStats.uniqueVisitors || 0) + (isFirstEverUser ? 1 : 0),
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-          },
-          { merge: true }
-        );
-      }
     });
 
     if (isNewSessionVisit) {
+      const statsPayload = {
+        totalVisits: firebase.firestore.FieldValue.increment(1),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      };
+      if (isFirstEverUser) {
+        statsPayload.uniqueVisitors = firebase.firestore.FieldValue.increment(1);
+      }
+      await statsRef.set(statsPayload, { merge: true });
       sessionStorage.setItem(sessionKey, "1");
     }
   } catch (err) {
-    console.warn("Visit tracking warning:", err);
+    console.error("trackUserAndVisit failed:", err);
   }
 }
 
@@ -1006,66 +1001,107 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
 });
 
 async function loadAdminDashboard() {
-  if (!db || !isAdmin) return;
-
-  const statsSnap = await db.collection("site_stats").doc("overview").get();
-  const stats = statsSnap.exists ? statsSnap.data() : {};
-
-  const usersSnap = await db
-    .collection("users")
-    .orderBy("lastLoginAt", "desc")
-    .limit(100)
-    .get();
-
   const tbody = document.getElementById("adminUsersBody");
-  if (!tbody) return;
-
-  let paidCount = 0;
-  const rows = [];
-
-  usersSnap.forEach((doc) => {
-    const u = doc.data();
-    const uid = doc.id;
-    const isPaid = Boolean(u.isPaid ?? u.paid);
-    if (isPaid) paidCount++;
-
-    rows.push(`
-      <tr>
-        <td>${escapeHtml(u.email || u.displayName || "-")}</td>
-        <td>
-          <code>${escapeHtml(uid)}</code>
-          <button type="button" onclick="copyUidAndFill('${escapeHtml(uid)}')">Copy</button>
-        </td>
-        <td>${Number(u.visitCount || 0).toLocaleString()}</td>
-        <td>${Number(u.freeQueriesUsed || 0).toLocaleString()}</td>
-        <td>${isPaid ? "PAID (ON)" : "FREE (OFF)"}</td>
-        <td>
-          <button type="button" onclick="toggleStudentPaid('${escapeHtml(uid)}', ${!isPaid})">
-            ${isPaid ? "Turn OFF" : "Turn ON"}
-          </button>
-        </td>
-      </tr>
-    `);
-  });
-
-  tbody.innerHTML = rows.length
-    ? rows.join("")
-    : `<tr><td colspan="6">अभी कोई स्टूडेंट रिकॉर्ड नहीं मिला।</td></tr>`;
-
-  const uniqueEl = document.getElementById("statUniqueVisitors");
-  const totalEl = document.getElementById("statTotalVisits");
-  const paidEl = document.getElementById("statPaidUsers");
-
-  if (uniqueEl) {
-    uniqueEl.textContent = `Unique Visitors: ${Number(stats.uniqueVisitors || usersSnap.size).toLocaleString()}`;
+  const statusEl = document.getElementById("adminStatusMsg");
+  if (!db) {
+    if (statusEl) statusEl.textContent = "Firestore initialized नहीं है।";
+    return;
   }
-  if (totalEl) {
-    totalEl.textContent = `Total Visits: ${Number(stats.totalVisits || 0).toLocaleString()}`;
+  if (!isAdmin) {
+    if (statusEl) statusEl.textContent = "केवल Verified Admin ही Dashboard देख सकता है।";
+    return;
   }
-  if (paidEl) {
-    paidEl.textContent = `Paid Students: ${paidCount}`;
+
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="6">डेटा लोड हो रहा है...</td></tr>`;
+  }
+
+  try {
+    let stats = {};
+    try {
+      const statsSnap = await db.collection("site_stats").doc("overview").get();
+      if (statsSnap.exists) stats = statsSnap.data() || {};
+    } catch (statsErr) {
+      console.warn("site_stats read warning:", statsErr);
+    }
+
+    // बिना orderBy के पढ़ें ताकि पुराने सभी यूज़र्स (जिनमें lastLoginAt नहीं है) भी दिखें
+    const usersSnap = await db.collection("users").limit(200).get();
+    if (!tbody) return;
+
+    const docs = [];
+    usersSnap.forEach((doc) => {
+      docs.push({ id: doc.id, data: doc.data() || {} });
+    });
+
+    docs.sort((a, b) => {
+      const ta = a.data.lastLoginAt?.toMillis ? a.data.lastLoginAt.toMillis() : 0;
+      const tb = b.data.lastLoginAt?.toMillis ? b.data.lastLoginAt.toMillis() : 0;
+      return tb - ta;
+    });
+
+    let paidCount = 0;
+    let sumVisits = 0;
+
+    const rows = docs.map(({ id: uid, data: u }) => {
+      const isPaid = Boolean(u.isPaid ?? u.paid);
+      if (isPaid) paidCount++;
+      const visits = Number(u.visitCount || 0);
+      sumVisits += visits;
+      const queriesUsed = Number(u.freeQueriesUsed ?? u.queriesUsed ?? 0);
+
+      return `
+        <tr>
+          <td>${escapeHtml(u.email || u.displayName || "-")}</td>
+          <td>
+            <code>${escapeHtml(uid)}</code>
+            <button type="button" onclick="copyUidAndFill('${escapeHtml(uid)}')">Copy</button>
+          </td>
+          <td>${visits.toLocaleString()}</td>
+          <td>${queriesUsed.toLocaleString()}</td>
+          <td>${isPaid ? "PAID (ON)" : "FREE (OFF)"}</td>
+          <td>
+            <button type="button" onclick="toggleStudentPaid('${escapeHtml(uid)}', ${!isPaid})">
+              ${isPaid ? "Turn OFF" : "Turn ON"}
+            </button>
+          </td>
+        </tr>
+      `;
+    });
+
+    tbody.innerHTML = rows.length
+      ? rows.join("")
+      : `<tr><td colspan="6">अभी कोई स्टूडेंट रिकॉर्ड नहीं मिला।</td></tr>`;
+
+    const uniqueEl = document.getElementById("statUniqueVisitors");
+    const totalEl = document.getElementById("statTotalVisits");
+    const paidEl = document.getElementById("statPaidUsers");
+
+    if (uniqueEl) {
+      uniqueEl.textContent = `Unique Visitors: ${Number(stats.uniqueVisitors ?? docs.length).toLocaleString()}`;
+    }
+    if (totalEl) {
+      totalEl.textContent = `Total Visits: ${Number(stats.totalVisits ?? sumVisits).toLocaleString()}`;
+    }
+    if (paidEl) {
+      paidEl.textContent = `Paid Students: ${paidCount}`;
+    }
+
+    if (statusEl) {
+      statusEl.textContent = `Dashboard अपडेटेड: कुल ${docs.length} यूज़र रिकॉर्ड मिले।`;
+    }
+  } catch (err) {
+    console.error("loadAdminDashboard error:", err);
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="6">Error: ${escapeHtml(err.message || String(err))}</td></tr>`;
+    }
+    if (statusEl) {
+      statusEl.textContent = `Dashboard Error: ${err.message || err}`;
+    }
   }
 }
+
+window.loadAdminDashboard = loadAdminDashboard;
 
 window.copyUidAndFill = function (uid) {
   navigator.clipboard?.writeText(uid).catch(() => {});
@@ -1075,15 +1111,26 @@ window.copyUidAndFill = function (uid) {
 
 window.toggleStudentPaid = async function (uid, nextPaidState) {
   if (!db || !isAdmin) return;
-  await db.collection("users").doc(uid).set(
-    {
-      isPaid: Boolean(nextPaidState),
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    },
-    { merge: true }
-  );
-  await loadAdminDashboard();
+  try {
+    await db.collection("users").doc(uid).set(
+      {
+        isPaid: Boolean(nextPaidState),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      },
+      { merge: true }
+    );
+    await loadAdminDashboard();
+  } catch (err) {
+    console.error("toggleStudentPaid error:", err);
+    const statusEl = document.getElementById("adminStatusMsg");
+    if (statusEl) statusEl.textContent = `Update Error: ${err.message || err}`;
+  }
 };
+
+document.getElementById("adminRefreshDashboardBtn")?.addEventListener("click", async () => {
+  await loadAdminDashboard();
+});
+
 
 // Excel/CSV/JSON को सीधे cleaned JSON फ़ाइल में डाउनलोड करने के लिए
 document.getElementById("adminDownloadJsonBtn")?.addEventListener("click", async () => {
