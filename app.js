@@ -370,21 +370,28 @@ function detectYear(row, fallbackYear = 2026) {
 }
 
 function normalizeRows(raw, fallbackYear = 2026) {
+  if (!Array.isArray(raw)) return [];
   return raw
     .map((r) => {
-      const orVal = Number(r.opening_rank ?? r["Opening Rank"]);
-      const crVal = Number(r.closing_rank ?? r["Closing Rank"]);
-      const hasOr = Number.isFinite(orVal);
-      const hasCr = Number.isFinite(crVal);
-      let low = hasOr ? orVal : null;
-      let high = hasCr ? crVal : null;
-      if (hasOr && hasCr && orVal > crVal) {
-        low = crVal;
-        high = orVal;
+      const orRaw = r.opening_rank ?? r["Opening Rank"] ?? r.or;
+      const crRaw = r.closing_rank ?? r["Closing Rank"] ?? r.cr;
+
+      const orNum = orRaw === "" || orRaw === null || orRaw === undefined ? NaN : Number(orRaw);
+      const crNum = crRaw === "" || crRaw === null || crRaw === undefined ? NaN : Number(crRaw);
+
+      const hasOr = Number.isFinite(orNum);
+      const hasCr = Number.isFinite(crNum);
+
+      let low = hasOr ? orNum : null;
+      let high = hasCr ? crNum : null;
+      if (hasOr && hasCr && orNum > crNum) {
+        low = crNum;
+        high = orNum;
       }
+
       return {
         year: detectYear(r, fallbackYear),
-        round: Number(r.round ?? r.ROUND) || "",
+        round: normalizeRoundNum(r.round ?? r.ROUND) ?? String(r.round ?? r.ROUND ?? "").trim(),
         institute: String(r.institute ?? r.Institute ?? "").trim(),
         program: String(r.program ?? r["Academic Program Name"] ?? "").trim(),
         quota: String(r.quota ?? r.Quota ?? "").trim(),
@@ -396,6 +403,7 @@ function normalizeRows(raw, fallbackYear = 2026) {
     })
     .filter((x) => x.institute && x.cr !== null);
 }
+
 
 async function parseDatasetFiles(files, fallbackYear = 2026) {
   let mergedNormalized = [];
@@ -767,8 +775,11 @@ function autoBuildChoices() {
 
 
 function renderRoundAnalytics() {
-  const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-  rawDataset.forEach((r) => { if (counts[r.round] !== undefined) counts[r.round] += 1; });
+  const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+  rawDataset.forEach((r) => {
+    const n = normalizeRoundNum(r.round);
+    if (n && counts[n] !== undefined) counts[n] += 1;
+  });
   const maxVal = Math.max(1, ...Object.values(counts));
   const box = document.getElementById("roundBars");
   if (!box) return;
@@ -779,6 +790,7 @@ function renderRoundAnalytics() {
     </div>
   `).join("");
 }
+
 
 function switchView(viewName) {
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === viewName));
@@ -795,7 +807,6 @@ document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click"
     return;
   }
   if (b.dataset.view === "choice") resetChoiceScreen();
-    if (b.dataset.view === "choice") resetChoiceScreen();
   if (b.dataset.view === "predictor") resetPredictorScreen();
   switchView(b.dataset.view);
 }));
@@ -1320,20 +1331,28 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
   for (const yr of candidateYears) {
     try {
       const res = await fetch(`Data/data_${yr}_cleaned.json`);
-      if (!res.ok) continue;
-      merged = merged.concat(normalizeRows(await res.json(), yr));
-    } catch { /* ignore missing year */ }
+      if (!res.ok) {
+        console.warn(`Year ${yr} fetch status:`, res.status);
+        continue;
+      }
+      const rawJson = await res.json();
+      const normalized = normalizeRows(rawJson, yr);
+      console.log(`Year ${yr}: raw=${Array.isArray(rawJson) ? rawJson.length : 0}, normalized=${normalized.length}`);
+      merged = merged.concat(normalized);
+    } catch (err) {
+      console.error(`Year ${yr} load error:`, err);
+    }
   }
   if (merged.length) {
     rawDataset = merged;
     document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
+   syncRoundOptionsForYear();
     renderRoundAnalytics();
     resetPredictorScreen();
   } else {
     document.getElementById("recordCount").textContent = "Data/data_2026_cleaned.json उपलब्ध नहीं";
   }
 })();
-
 
 (function initAdvancedMockTool() {
   const tbody = document.getElementById("mockTestsBody");
