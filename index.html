@@ -7,6 +7,101 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- Split-Screen Login Gate Overlay -->
+  <div id="loginGateOverlay" class="auth-gate-overlay" aria-modal="true" role="dialog">
+    <div class="auth-split-card">
+      
+            <div class="auth-left-panel">
+        <div class="auth-logo-row">
+          <div class="auth-sbm-coins" aria-label="SBM Branding Logo">
+            <span class="sbm-coin">S</span>
+            <span class="sbm-coin">B</span>
+            <span class="sbm-coin sbm-coin-m">M</span>
+          </div>
+          <div>
+            <h2 class="auth-brand-title">JEE College Predictor</h2>
+            <p class="auth-brand-tagline">ALL INDIA RANK, JOSAA, CSAB &amp; COUNSELLING SUITE</p>
+          </div>
+        </div>
+
+        <div class="auth-poster-card">
+          <img
+            src="assets/jee-counselling-poster.jpg"
+            alt="IITs, NITs, IIITs, GFTIs, JEE Main and JoSAA Counselling"
+            class="auth-poster-img"
+          />
+        </div>
+
+        <div class="auth-developer-box">
+          <img
+            src="assets/dr-sb-mishra.jpg"
+            alt="Dr. S. B. Mishra"
+            class="auth-dev-photo"
+          />
+          <div class="auth-dev-label">Developed by</div>
+          <div class="auth-dev-name">Dr. S. B. Mishra</div>
+          <div class="auth-dev-meta">AG-2, SGSITS, Indore · 8982086150</div>
+        </div>
+      </div>
+
+
+      <div class="auth-right-panel">
+        <div class="auth-tabs" role="tablist">
+          <button id="tabSignIn" type="button" class="auth-tab active" role="tab" aria-selected="true">
+            Sign In
+          </button>
+          <button id="tabCreateAccount" type="button" class="auth-tab" role="tab" aria-selected="false">
+            Create Account
+          </button>
+        </div>
+
+        <h3 id="authHeading" class="auth-heading">Welcome back</h3>
+        <p id="authSubheading" class="auth-subheading">
+          Enter your credentials to access your JEE counselling dashboard.
+        </p>
+
+        <form id="emailAuthForm" class="auth-form">
+          <label class="auth-label" for="authEmail">Email Address</label>
+          <input
+            id="authEmail"
+            type="email"
+            placeholder="sbmishra@sgsits.ac.in"
+            autocomplete="email"
+            required
+          />
+
+          <label class="auth-label" for="authPassword">Password</label>
+          <div class="auth-password-wrap">
+            <input
+              id="authPassword"
+              type="password"
+              placeholder="••••••••••••"
+              minlength="6"
+              autocomplete="current-password"
+              required
+            />
+            <button id="togglePasswordBtn" type="button" class="auth-show-btn">Show</button>
+          </div>
+
+          <div class="auth-meta-row">
+            <span>Minimum 6 characters</span>
+            <button id="forgotPasswordBtn" type="button" class="auth-link-btn">Forgot Password?</button>
+          </div>
+
+          <button id="authSubmitBtn" type="submit" class="auth-submit-btn">Sign In</button>
+        </form>
+
+        <div class="auth-or-divider"><span>OR</span></div>
+
+        <button id="googleLoginBtn" type="button" class="auth-google-btn">
+          Continue with Google
+        </button>
+
+        <p id="authErrorMsg" class="auth-error" role="alert"></p>
+      </div>
+    </div>
+  </div>
+
   <!-- Auth / Paywall Modal -->
   <div class="modal-backdrop" id="authModal" aria-hidden="true">
     <div class="modal-card">
@@ -16,13 +111,13 @@
         <h2>Firebase Login / Sign Up</h2>
         <p class="muted-sm">पहली <strong>3 Queries FREE</strong> हैं। उसके बाद पूरा एक्सेस पाने के लिए प्लान सक्रिय करें।</p>
         <div class="stack">
-          <input type="email" id="authEmail" placeholder="Email (Student या Admin)" />
-          <input type="password" id="authPassword" placeholder="Password (min 6 chars)" />
+          <input type="email" id="modalAuthEmail" placeholder="Email (Student या Admin)" />
+          <input type="password" id="modalAuthPassword" placeholder="Password (min 6 chars)" />
           <div class="row-2">
             <button type="button" class="btn primary" id="loginBtn">Login</button>
             <button type="button" class="btn secondary" id="signupBtn">Sign Up</button>
           </div>
-          <button type="button" class="btn google" id="googleLoginBtn">Continue with Google</button>
+          <button type="button" class="btn google" id="modalGoogleLoginBtn">Continue with Google</button>
         </div>
       </div>
 
@@ -38,23 +133,23 @@
         </div>
         <div class="stack">
           <button type="button" class="btn success" id="payNowBtn">Pay &amp; Unlock (Razorpay / UPI)</button>
-                  <div class="qr-box">
-          <img
-            src="assets/upi-qr.jpeg"
-            alt="UPI QR Code (₹100 Pack)"
-            class="qr-img"
-            onerror="this.style.display='none';"
-          />
-          <div>
-            <strong>₹100 में +3 Queries Pack (Zero-Cost UPI)</strong>
-            <p class="note">UPI ID: <code>sbm-counselling@upi</code> (या अपना UPI ID रखें)। भुगतान के बाद UTR/Ref नंबर नीचे दर्ज करें।</p>
+          <div class="qr-box">
+            <img
+              src="assets/upi-qr.jpeg"
+              alt="UPI QR Code (₹100 Pack)"
+              class="qr-img"
+              onerror="this.style.display='none';"
+            />
+            <div>
+              <strong>₹100 में +3 Queries Pack (Zero-Cost UPI)</strong>
+              <p class="note">UPI ID: <code>sbm-counselling@upi</code> (या अपना UPI ID रखें)। भुगतान के बाद UTR/Ref नंबर नीचे दर्ज करें।</p>
+            </div>
           </div>
-        </div>
-        <div class="stack">
-          <input type="text" id="payUtrInput" placeholder="UTR / Transaction Ref Number (12 अंक)" />
-          <button type="button" class="btn primary" id="submitUtrBtn">UTR भेजें / वेरिफ़िकेशन के लिए दर्ज करें</button>
-          <p class="note" id="utrStatusMsg"></p>
-        </div>
+          <div class="stack">
+            <input type="text" id="payUtrInput" placeholder="UTR / Transaction Ref Number (12 अंक)" />
+            <button type="button" class="btn primary" id="submitUtrBtn">UTR भेजें / वेरिफ़िकेशन के लिए दर्ज करें</button>
+            <p class="note" id="utrStatusMsg"></p>
+          </div>
 
           <p class="note">नोट: प्रोडक्शन में पेमेंट वेरिफ़िकेशन Backend/Webhook या Firebase Function से कराएँ ताकि कोई DevTools से बायपास न कर सके।</p>
         </div>
@@ -63,7 +158,7 @@
     </div>
   </div>
 
-  <div class="app-shell">
+  <div class="app-shell app-locked" id="appShell">
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="brand-box">
@@ -92,10 +187,9 @@
         <button type="button" class="nav-item" data-view="abroad">🌍 Abroad &amp; Alternatives</button>
         <button type="button" class="nav-item" id="adminNavBtn" data-view="admin" style="display:none;">🛡️ Admin Panel</button>
         <button type="button" class="nav-item" data-view="mock">📊 Mock Test Analysis</button>
-<button type="button" class="nav-item" data-view="manual">📖 User Manual</button>
-<button type="button" class="nav-item" data-view="support">💛 Support Us</button>
-<button type="button" class="nav-item" data-view="contact">✉️ Contact Us</button>
-
+        <button type="button" class="nav-item" data-view="manual">📖 User Manual</button>
+        <button type="button" class="nav-item" data-view="support">💛 Support Us</button>
+        <button type="button" class="nav-item" data-view="contact">✉️ Contact Us</button>
       </nav>
 
       <div class="sidebar-footer">
@@ -141,7 +235,7 @@
             <div class="grid">
               <div class="field">
                 <label for="rankInput">आपकी रैंक (Rank)</label>
-                <input id="rankInput" type="number" value="" placeholder="अपनी All India Rank लिखें" min="1" ... />
+                <input id="rankInput" type="number" value="" placeholder="अपनी All India Rank लिखें" min="1" />
               </div>
               <div class="field">
                 <label for="yearSelect">वर्ष (Year)</label>
@@ -196,7 +290,6 @@
               <div class="field">
                 <label for="marginInput">Dream मार्जिन</label>
                 <input id="marginInput" type="number" value="" placeholder="उदा. 5000 (वैकल्पिक)" min="0" />
-
               </div>
             </div>
 
@@ -205,7 +298,6 @@
               <button type="button" class="btn success" id="exportCsvBtn">Excel / CSV डाउनलोड</button>
               <button type="button" class="btn secondary" id="printBtn">PDF / प्रिंट</button>
             </div>
-        
           </div>
 
           <div class="stats" id="statsBar"></div>
@@ -228,6 +320,30 @@
               </thead>
               <tbody id="resultBody"></tbody>
             </table>
+          </div>
+
+          <!-- Leave Your Query / Comment -->
+          <div class="panel" id="studentQueryPanel" style="margin-top:20px;">
+            <h3>Leave Your Query / Comment</h3>
+            <p class="muted-sm">रैंक, राउंड, चॉइस-फ़िलिंग या किसी कॉलेज डेटा में दिक्कत हो तो यहाँ लिखें।</p>
+            <div class="grid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px;">
+              <div class="field">
+                <label for="studentQueryRank">आपकी CRL Rank (वैकल्पिक)</label>
+                <input type="number" id="studentQueryRank" placeholder="उदा. 28500" />
+              </div>
+              <div class="field">
+                <label for="studentQueryYear">साल / राउंड</label>
+                <input type="text" id="studentQueryYear" placeholder="उदा. 2026 Round 5" />
+              </div>
+            </div>
+            <div class="field" style="margin-top:10px;">
+              <label for="studentQueryText">आपका सवाल या कमेंट</label>
+              <textarea id="studentQueryText" rows="3" placeholder="उदा. NIT Bhopal CSE का cutoff trend नहीं दिख रहा..."></textarea>
+            </div>
+            <div class="actions" style="margin-top:10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn primary" id="studentQuerySubmitBtn">Submit Query</button>
+              <span class="note" id="studentQueryStatus"></span>
+            </div>
           </div>
         </section>
 
@@ -276,14 +392,14 @@
           <div class="panel">
             <h2>JEE Main, JoSAA, CSAB व State Engineering Counselling Links</h2>
             <div class="portal-grid">
-              <a class="portal-card" href="https://jeemain.nta.ac.in/" target="_blank" rel="noopener"><strong>JEE Main (NTA)</strong><span>परीक्षा, स्कोरकार्ड व एडमिट कार्ड</span></a>
-              <a class="portal-card" href="https://josaa.nic.in/" target="_blank" rel="noopener"><strong>JoSAA Counselling</strong><span>IIT, NIT, IIIT व GFTI सीट आवंटन</span></a>
-              <a class="portal-card" href="https://csab.nic.in/" target="_blank" rel="noopener"><strong>CSAB Special Rounds</strong><span>स्पेशल व NEUT काउंसलिंग</span></a>
-              <a class="portal-card" href="https://dte.mponline.gov.in/" target="_blank" rel="noopener"><strong>MP DTE Counselling</strong><span>मध्य प्रदेश इंजीनियरिंग प्रवेश</span></a>
-              <a class="portal-card" href="https://bceceboard.bihar.gov.in/" target="_blank" rel="noopener"><strong>BCECE / UGEAC (Bihar)</strong><span>बिहार सरकारी इंजीनियरिंग कॉलेज</span></a>
-              <a class="portal-card" href="https://wbjeeb.nic.in/" target="_blank" rel="noopener"><strong>WBJEEB (West Bengal)</strong><span>पश्चिम बंगाल काउंसलिंग पोर्टल</span></a>
-              <a class="portal-card" href="https://jceceb.jharkhand.gov.in/" target="_blank" rel="noopener"><strong>JCECEB (Jharkhand)</strong><span>झारखंड इंजीनियरिंग काउंसलिंग</span></a>
-              <a class="portal-card" href="https://cetcell.mahacet.org/" target="_blank" rel="noopener"><strong>MHT-CET / State CET</strong><span>राज्य स्तरीय तकनीकी प्रवेश</span></a>
+              <a class="portal-card" href="https://jeemain.nta.ac.in/" target="_blank" rel="noopener noreferrer"><strong>JEE Main (NTA)</strong><span>परीक्षा, स्कोरकार्ड व एडमिट कार्ड</span></a>
+              <a class="portal-card" href="https://josaa.nic.in/" target="_blank" rel="noopener noreferrer"><strong>JoSAA Counselling</strong><span>IIT, NIT, IIIT व GFTI सीट आवंटन</span></a>
+              <a class="portal-card" href="https://csab.nic.in/" target="_blank" rel="noopener noreferrer"><strong>CSAB Special Rounds</strong><span>स्पेशल व NEUT काउंसलिंग</span></a>
+              <a class="portal-card" href="https://dte.mponline.gov.in/" target="_blank" rel="noopener noreferrer"><strong>MP DTE Counselling</strong><span>मध्य प्रदेश इंजीनियरिंग प्रवेश</span></a>
+              <a class="portal-card" href="https://bceceboard.bihar.gov.in/" target="_blank" rel="noopener noreferrer"><strong>BCECE / UGEAC (Bihar)</strong><span>बिहार सरकारी इंजीनियरिंग कॉलेज</span></a>
+              <a class="portal-card" href="https://wbjeeb.nic.in/" target="_blank" rel="noopener noreferrer"><strong>WBJEEB (West Bengal)</strong><span>पश्चिम बंगाल काउंसलिंग पोर्टल</span></a>
+              <a class="portal-card" href="https://jceceb.jharkhand.gov.in/" target="_blank" rel="noopener noreferrer"><strong>JCECEB (Jharkhand)</strong><span>झारखंड इंजीनियरिंग काउंसलिंग</span></a>
+              <a class="portal-card" href="https://cetcell.mahacet.org/" target="_blank" rel="noopener noreferrer"><strong>MHT-CET / State CET</strong><span>राज्य स्तरीय तकनीकी प्रवेश</span></a>
             </div>
           </div>
         </section>
@@ -305,7 +421,7 @@
           </div>
         </section>
 
-<!-- VIEW 6: ADMIN PANEL -->
+        <!-- VIEW 6: ADMIN PANEL -->
         <section class="view" id="view-admin">
           <div class="panel">
             <h2>Admin Control Center (Data &amp; User Rights)</h2>
@@ -342,6 +458,18 @@
               <button type="button" class="btn" id="adminTogglePaywallBtn">Paywall: OFF (Click to Turn ON)</button>
             </div>
 
+            <div class="admin-github-push" style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <a
+                id="openGitHubUploadBtn"
+                class="btn primary"
+                href="https://github.com/<GITHUB_USERNAME>/<REPO_NAME>/upload/main/Data"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Upload to Data Folder
+              </a>
+            </div>
+
             <p class="note" id="adminStatusMsg">Admin verification pending...</p>
           </div>
 
@@ -352,7 +480,6 @@
                 <p class="muted-sm">लॉगिन करने वाले स्टूडेंट्स, उनकी UID, विज़िट काउंट और Paid Status (यहाँ से सीधे ON/OFF करें)।</p>
               </div>
               <button type="button" class="btn secondary" id="adminRefreshDashboardBtn">Refresh Dashboard</button>
-
             </div>
 
             <div id="trafficSummaryBar" style="display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 16px;">
@@ -379,9 +506,35 @@
               </table>
             </div>
           </div>
+
+          <!-- Student Queries / Feedback Inbox -->
+          <div class="panel" id="adminQueriesPanel" style="margin-top: 20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <div>
+                <h3>Student Queries / Feedback Inbox</h3>
+                <p class="muted-sm">छात्रों द्वारा भेजी गई क्वेरीज़ यहाँ दिखेंगी।</p>
+              </div>
+              <button type="button" class="btn secondary" id="adminRefreshQueriesBtn">Refresh Queries</button>
+            </div>
+            <div style="overflow-x:auto; margin-top:12px;">
+              <table class="data-table" id="adminQueriesTable">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Year / Rank</th>
+                    <th>Query</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="adminQueriesBody">
+                  <tr><td colspan="4">Admin लॉगिन के बाद क्वेरीज़ दिखेंगी...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
-                <!-- VIEW 7: MOCK TEST ANALYSIS TOOL (MULTI-TEST + COACHING REPORT + ₹100 PDF) -->
+        <!-- VIEW 7: MOCK TEST ANALYSIS TOOL (MULTI-TEST + COACHING REPORT + ₹100 PDF) -->
         <section class="view" id="view-mock">
           <div class="panel">
             <h2>Mock Test Performance Tracker &amp; Analysis</h2>
@@ -447,10 +600,8 @@
             </div>
           </div>
           <!-- Printable Mock Analysis Report (केवल Print/PDF के समय दिखेगा) -->
-<div id="mockPrintReport" class="mock-print-report" aria-hidden="true"></div>
-
+          <div id="mockPrintReport" class="mock-print-report" aria-hidden="true"></div>
         </section>
-
 
         <!-- VIEW 8: USER MANUAL -->
         <section class="view" id="view-manual">
@@ -482,7 +633,7 @@
             <div class="support-box">
               <img src="assets/upi-qr.jpeg" alt="Support UPI QR Code" class="qr-img" />
               <div>
-                <p><strong>UPI ID:</strong> shashibhushan.mshr-3@okaxis </p>
+                <p><strong>UPI ID:</strong> shashibhushan.mshr-3@okaxis</p>
                 <p class="muted-sm">
                   भुगतान के बाद अपना <strong>Firebase Auth UID</strong> और <strong>UTR</strong> सुरक्षित रखें।
                 </p>
@@ -493,95 +644,113 @@
 
         <!-- VIEW 10: CONTACT US -->
         <section class="view" id="view-contact">
-  <div class="sbm-contact-wrap">
-    <div class="sbm-contact-card">
-      <div class="sbm-contact-top">
-        <div class="sbm-contact-badge">Contact Us • SBM EdTech Counselling Suite</div>
-        <img
-          src="assets/dr-sb-mishra.jpg"
-          alt="Dr. S. B. Mishra"
-          class="sbm-contact-avatar"
-        />
-      </div>
+          <div class="sbm-contact-wrap">
+            <div class="sbm-contact-card">
+              <div class="sbm-contact-top">
+                <div class="sbm-contact-badge">Contact Us • SBM EdTech Counselling Suite</div>
+                <img
+                  src="assets/dr-sb-mishra.jpg"
+                  alt="Dr. S. B. Mishra"
+                  class="sbm-contact-avatar"
+                />
+              </div>
 
-      <div class="sbm-contact-hero">
-        <h1 class="sbm-contact-name">Dr. S. B. Mishra</h1>
-        <p class="sbm-contact-qual">
-          Ph.D., MBA, PGDFM, PGDIM, DIM, M.Com., PGDCA, Vibe Coader, French &amp; RedHat Linux
-        </p>
-        <p class="sbm-contact-tagline"> • JEE Main, JoSAA, CSAB &amp; Counselling Guidance, IITs, NITs, IIITs, GFTIs & State Engineering Admissions</p>
-      </div>
+              <div class="sbm-contact-hero">
+                <h1 class="sbm-contact-name">Dr. S. B. Mishra</h1>
+                <p class="sbm-contact-qual">
+                  Ph.D., MBA, PGDFM, PGDIM, DIM, M.Com., PGDCA, Vibe Coder, French &amp; RedHat Linux
+                </p>
+                <p class="sbm-contact-tagline">• JEE Main, JoSAA, CSAB &amp; Counselling Guidance, IITs, NITs, IIITs, GFTIs &amp; State Engineering Admissions</p>
+              </div>
 
-      <div class="sbm-contact-actions">
-        <a href="tel:+918982086150" class="sbm-action-btn phone">Call: +91 89820 86150</a>
-        <a
-          href="https://wa.me/918982086150?text=Namaste%20Dr.%20S.%20B.%20Mishra%2C%20I%20need%20JEE%20counselling%20guidance."
-          target="_blank"
-          rel="noopener noreferrer"
-          class="sbm-action-btn whatsapp"
-        >
-          WhatsApp Chat
-        </a>
-        <a
-          href="https://www.facebook.com/shashibhushan.mishra.988"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="sbm-action-btn facebook"
-        >
-          Facebook
-        </a>
-        <a
-          href="https://www.instagram.com/dr._s.b.mishra/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="sbm-action-btn instagram"
-        >
-          Instagram
-        </a>
-      </div>
+              <div class="sbm-contact-actions">
+                <a href="tel:+918982086150" class="sbm-action-btn phone">Call: +91 89820 86150</a>
+                <a
+                  href="https://wa.me/918982086150?text=Namaste%20Dr.%20S.%20B.%20Mishra%2C%20I%20need%20JEE%20counselling%20guidance."
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="sbm-action-btn whatsapp"
+                >
+                  WhatsApp Chat
+                </a>
+                <a
+                  href="https://www.facebook.com/shashibhushan.mishra.988"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="sbm-action-btn facebook"
+                >
+                  Facebook
+                </a>
+                <a
+                  href="https://www.instagram.com/dr._s.b.mishra/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="sbm-action-btn instagram"
+                >
+                  Instagram
+                </a>
+              </div>
 
-      <div class="sbm-contact-grid">
-        <div class="sbm-info-tile">
-          <span class="sbm-info-label">Address</span>
-          <strong>AG-2, SGSITS, Indore, Madhya Pradesh</strong>
-        </div>
+              <div class="sbm-contact-grid">
+                <div class="sbm-info-tile">
+                  <span class="sbm-info-label">Address</span>
+                  <strong>AG-2, SGSITS, Indore, Madhya Pradesh</strong>
+                </div>
 
-        <div class="sbm-info-tile">
-          <span class="sbm-info-label">Phone &amp; WhatsApp</span>
-          <strong>+91 89820 86150</strong>
-        </div>
+                <div class="sbm-info-tile">
+                  <span class="sbm-info-label">Phone &amp; WhatsApp</span>
+                  <strong>+91 89820 86150</strong>
+                </div>
 
-        <div class="sbm-info-tile">
-          <span class="sbm-info-label">Email</span>
-          <strong><a href="mailto:sbmishra@sgsits.ac.in">sbmishra@sgsits.ac.in</a></strong>
-        </div>
+                <div class="sbm-info-tile">
+                  <span class="sbm-info-label">Email</span>
+                  <strong><a href="mailto:sbmishra@sgsits.ac.in">sbmishra@sgsits.ac.in</a></strong>
+                </div>
 
-        <div class="sbm-info-tile">
-          <span class="sbm-info-label">Social Handles</span>
-          <strong> Facebook: https://www.facebook.com/shashibhushan.mishra.988 </strong>
-          <strong> Instagram: www.instagram.com/dr._s.b.mishra/ </strong>
-          <strong> YouTube: @shashibhushanmishra9456 </strong>
-        </div>
-      </div>
+                <div class="sbm-info-tile">
+                  <span class="sbm-info-label">Social Handles</span>
+                  <strong>Facebook: https://www.facebook.com/shashibhushan.mishra.988</strong>
+                  <strong>Instagram: www.instagram.com/dr._s.b.mishra/</strong>
+                  <strong>YouTube: @shashibhushanmishra9456</strong>
+                </div>
+              </div>
 
-      <div class="sbm-contact-footer">
-        <div>
-          <strong>Official Portals:</strong>
-          <a href="https://jeemain.nta.nic.in/" target="_blank" rel="noopener noreferrer">NTA JEE Main</a>
-          <span>|</span>
-          <a href="https://josaa.nic.in/" target="_blank" rel="noopener noreferrer">JoSAA</a>
-        </div>
-        <span class="sbm-hours">Counselling Hours: Mon–Sat, 10:00 AM – 7:00 PM IST</span>
-      </div>
+              <div class="sbm-contact-footer">
+                <div>
+                  <strong>Official Portals:</strong>
+                  <a href="https://jeemain.nta.nic.in/" target="_blank" rel="noopener noreferrer">NTA JEE Main</a>
+                  <span>|</span>
+                  <a href="https://josaa.nic.in/" target="_blank" rel="noopener noreferrer">JoSAA</a>
+                </div>
+                <span class="sbm-hours">Counselling Hours: Mon–Sat, 10:00 AM – 7:00 PM IST</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
   </div>
-</section>
 
   <!-- Firebase SDK (Compat for simple vanilla JS) -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script>
+    (function attachCompatBridge() {
+      if (!window.firebase || !firebase.apps || !firebase.apps.length) return;
+      const db = firebase.firestore();
+      const auth = firebase.auth();
+      window.auth = window.auth || auth;
+      window.db = window.db || db;
+      window.firestoreApi = window.firestoreApi || {
+        collection: (dbRef, colName) => dbRef.collection(colName),
+        addDoc: (colRef, data) => colRef.add(data),
+        serverTimestamp: () => firebase.firestore.FieldValue.serverTimestamp()
+      };
+    })();
+  </script>
   <script src="app.js"></script>
+  <script type="module" src="auth-gate.js"></script>
 </body>
 </html>

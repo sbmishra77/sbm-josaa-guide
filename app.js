@@ -25,7 +25,7 @@ let PAYWALL_ENABLED = (() => {
 const FREE_QUERY_LIMIT = 3;
 let db = null;
 let currentUser = null;
-let userProfile = { freeQueriesUsed: 0, paidQueryCredits: 0, isPaid: false };
+let userProfile = { freeQueriesUsed: 0, paidQueryCredits: 0, mockPdfCredits: 0, isPaid: false };
 let isAdmin = false;
 let unsubscribeUserProfile = null;
 
@@ -121,6 +121,7 @@ function initFirebase() {
         userProfile = {
           freeQueriesUsed: Number(data.freeQueriesUsed || 0),
           paidQueryCredits: Number(data.paidQueryCredits || 0),
+          mockPdfCredits: Number(data.mockPdfCredits || 0),
           isPaid: Boolean(data.isPaid)
         };
         updateQuotaUI();
@@ -131,6 +132,7 @@ function initFirebase() {
       userProfile = {
         freeQueriesUsed: Number.isFinite(localUsed) ? localUsed : 0,
         paidQueryCredits: Number.isFinite(localCredits) ? localCredits : 0,
+        mockPdfCredits: 0,
         isPaid: false
       };
       updateQuotaUI();
@@ -141,6 +143,15 @@ function initFirebase() {
     if (isAdmin && typeof loadAdminDashboard === "function") {
       await loadAdminDashboard();
     }
+  });
+
+  // Sync with auth-gate.js (Firebase v11 Modular overlay)
+  window.addEventListener("sbm:auth-changed", (ev) => {
+    const u = ev?.detail?.user || null;
+    const logoutBtn = document.getElementById("logoutBtn");
+    const openAuthBtn = document.getElementById("openAuthBtn");
+    if (logoutBtn) logoutBtn.style.display = u ? "inline-block" : "none";
+    if (openAuthBtn) openAuthBtn.textContent = u?.email ? u.email : "Login / Account";
   });
 }
 
@@ -306,10 +317,7 @@ function closeModal() {
 }
 
 async function consumeQueryOrBlock() {
-  // जब तक आप Paywall चालू नहीं करेंगे, testing के लिए सब FREE रहेगा
   if (!PAYWALL_ENABLED) return true;
-
-  // VIP / Unlimited members
   if (userProfile.isPaid) return true;
 
   // 1) Free queries quota (3)
@@ -339,7 +347,7 @@ async function consumeQueryOrBlock() {
     userProfile.paidQueryCredits = nextCredits;
     if (currentUser && db) {
       try {
-        await db.collection("users").doc(currentUser.uid).runTransaction(async (tx) => {
+        await db.runTransaction(async (tx) => {
           const ref = db.collection("users").doc(currentUser.uid);
           const snap = await tx.get(ref);
           const liveCredits = snap.exists ? Number(snap.data()?.paidQueryCredits || 0) : paidCredits;
@@ -404,7 +412,6 @@ function normalizeRows(raw, fallbackYear = 2026) {
     .filter((x) => x.institute && x.cr !== null);
 }
 
-
 async function parseDatasetFiles(files, fallbackYear = 2026) {
   let mergedNormalized = [];
   let rawExportRows = [];
@@ -439,7 +446,6 @@ async function parseDatasetFiles(files, fallbackYear = 2026) {
 
   return { normalized: mergedNormalized, rawExportRows };
 }
-
 
 function buildMultiYearIndex(rows, yearFilter = "ALL", roundFilter = "ALL") {
   const filteredRows = rows.filter((r) => {
@@ -604,6 +610,14 @@ async function runPredict(chargeQuota = true) {
   bindDynamicYearRoundSync();
   syncRoundOptionsForYear();
 
+  if (typeof window.requireAuthenticatedUser === "function") {
+    try {
+      window.requireAuthenticatedUser();
+    } catch {
+      return;
+    }
+  }
+
   if (chargeQuota) {
     const rankVal = Number(document.getElementById("rankInput")?.value || 0);
     if (!rankVal || rankVal < 1) {
@@ -759,7 +773,6 @@ function resetPredictorScreen() {
   }
 }
 
-
 function autoBuildChoices() {
   resetChoiceScreen();
   if (!lastResults.length) runPredict(false);
@@ -772,7 +785,6 @@ function autoBuildChoices() {
   }));
   renderChoiceTable();
 }
-
 
 function renderRoundAnalytics() {
   const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
@@ -790,7 +802,6 @@ function renderRoundAnalytics() {
     </div>
   `).join("");
 }
-
 
 function switchView(viewName) {
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === viewName));
@@ -855,7 +866,7 @@ document.getElementById("exportChoiceCsvBtn")?.addEventListener("click", () => {
   a.click();
 });
 
-// Auth Modal Events
+// Auth Modal Events (explicit DOM lookups, no implicit globals)
 document.getElementById("openAuthBtn")?.addEventListener("click", () => openModal("auth"));
 document.getElementById("openAdminLoginBtn")?.addEventListener("click", () => {
   openModal("auth");
@@ -865,29 +876,49 @@ document.getElementById("openAdminLoginBtn")?.addEventListener("click", () => {
 document.getElementById("closeModalBtn")?.addEventListener("click", closeModal);
 
 document.getElementById("loginBtn")?.addEventListener("click", async () => {
+  const emailEl = document.getElementById("modalAuthEmail");
+  const passEl = document.getElementById("modalAuthPassword");
+  const msgEl = document.getElementById("authMsg");
   if (!db) return;
   try {
-    await firebase.auth().signInWithEmailAndPassword(authEmail.value, authPassword.value);
+    await firebase.auth().signInWithEmailAndPassword(emailEl?.value?.trim() || "", passEl?.value || "");
     closeModal();
-  } catch (e) { authMsg.textContent = e.message; }
+  } catch (e) {
+    if (msgEl) msgEl.textContent = e.message;
+  }
 });
+
 document.getElementById("signupBtn")?.addEventListener("click", async () => {
+  const emailEl = document.getElementById("modalAuthEmail");
+  const passEl = document.getElementById("modalAuthPassword");
+  const msgEl = document.getElementById("authMsg");
   if (!db) return;
   try {
-    await firebase.auth().createUserWithEmailAndPassword(authEmail.value, authPassword.value);
+    await firebase.auth().createUserWithEmailAndPassword(emailEl?.value?.trim() || "", passEl?.value || "");
     closeModal();
-  } catch (e) { authMsg.textContent = e.message; }
+  } catch (e) {
+    if (msgEl) msgEl.textContent = e.message;
+  }
 });
-document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
+
+document.getElementById("modalGoogleLoginBtn")?.addEventListener("click", async () => {
+  const msgEl = document.getElementById("authMsg");
   if (!db) return;
   try {
     await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider());
     closeModal();
-  } catch (e) { authMsg.textContent = e.message; }
+  } catch (e) {
+    if (msgEl) msgEl.textContent = e.message;
+  }
 });
+
 document.getElementById("logoutBtn")?.addEventListener("click", () => firebase.auth().signOut());
+
 document.getElementById("payNowBtn")?.addEventListener("click", async () => {
-  authMsg.textContent = "मैन्युअल UPI QR से ₹100 भेजें और नीचे UTR दर्ज करें (या Admin से +3 Queries पैक लें)।";
+  const msgEl = document.getElementById("authMsg");
+  if (msgEl) {
+    msgEl.textContent = "मैन्युअल UPI QR से ₹100 भेजें और नीचे UTR दर्ज करें (या Admin से +3 Queries पैक लें)।";
+  }
 });
 
 // Admin Panel Events
@@ -947,7 +978,6 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
         String(r.cr ?? "").trim()
       ].join("||");
 
-    // पहले से लोडेड पूरा डेटा सुरक्षित रखें; नया डेटा आगे मर्ज करें और डुप्लीकेट स्किप करें
     const mergedMap = new Map();
     const existingRows = Array.isArray(rawDataset) ? rawDataset : [];
 
@@ -1036,7 +1066,6 @@ async function loadAdminDashboard() {
       console.warn("site_stats read warning:", statsErr);
     }
 
-    // बिना orderBy के पढ़ें ताकि पुराने सभी यूज़र्स (जिनमें lastLoginAt नहीं है) भी दिखें
     const usersSnap = await db.collection("users").limit(200).get();
     if (!tbody) return;
 
@@ -1057,7 +1086,7 @@ async function loadAdminDashboard() {
     const rows = docs.map(({ id: uid, data: u }) => {
       const isPaid = Boolean(u.isPaid ?? u.paid);
       if (isPaid) paidCount++;
-      const visits = Number(u.visitCount || 0);
+      const visits = Number(u.visitCount || u.visitsCount || 0);
       sumVisits += visits;
       const queriesUsed = Number(u.freeQueriesUsed ?? u.queriesUsed ?? 0);
 
@@ -1141,7 +1170,6 @@ window.toggleStudentPaid = async function (uid, nextPaidState) {
 document.getElementById("adminRefreshDashboardBtn")?.addEventListener("click", async () => {
   await loadAdminDashboard();
 });
-
 
 // Excel/CSV/JSON को सीधे cleaned JSON फ़ाइल में डाउनलोड करने के लिए
 document.getElementById("adminDownloadJsonBtn")?.addEventListener("click", async () => {
@@ -1242,7 +1270,6 @@ document.getElementById("adminAddPackBtn")?.addEventListener("click", async () =
     if (statusEl) statusEl.textContent = `Pack जोड़ने में त्रुटि: ${err.message}`;
   }
 });
-
 
 const adminAddMockPdfBtn = document.getElementById("adminAddMockPdfBtn");
 if (adminAddMockPdfBtn) {
@@ -1346,7 +1373,7 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
   if (merged.length) {
     rawDataset = merged;
     document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
-   syncRoundOptionsForYear();
+    syncRoundOptionsForYear();
     renderRoundAnalytics();
     resetPredictorScreen();
   } else {
@@ -1380,7 +1407,6 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
     tbody.appendChild(tr);
   }
 
-  // शुरुआत में 3 टेस्ट रोज़ (पहला सैंपल, बाक़ी दो खाली)
   createRow("RBTS-01", 49, 90, 37, 5);
   createRow("RBTS-02", "", "", "", "");
   createRow("RBTS-03", "", "", "", "");
@@ -1688,7 +1714,6 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
   });
   analyzeBtn?.addEventListener("click", computeSummary);
 
-  // ₹100 PDF Gate: mockPdfCredits > 0 या isPaid हो तो 1 क्रेडिट घटाकर प्रिंट, वरना QR बॉक्स
   pdfBtn?.addEventListener("click", async () => {
     const summary = computeSummary();
     if (!summary) return;
@@ -1724,7 +1749,6 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
     window.print();
   });
 
-  // वेरिफ़ाइड/प्रिंट PDF ट्रिगर
   unlockBtn?.addEventListener("click", () => {
     const summary = computeSummary();
     if (!summary) return;
@@ -1763,3 +1787,60 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
     openViewByName(viewName);
   });
 })();
+
+function ensureFirestoreBridge() {
+  if (window.db && window.firestoreApi) return true;
+  if (window.firebase && firebase.apps && firebase.apps.length) {
+    window.auth = window.auth || firebase.auth();
+    window.db = window.db || firebase.firestore();
+    window.firestoreApi = window.firestoreApi || {
+      collection: (dbRef, colName) => dbRef.collection(colName),
+      addDoc: (colRef, data) => colRef.add(data),
+      serverTimestamp: () => firebase.firestore.FieldValue.serverTimestamp()
+    };
+    return true;
+  }
+  return false;
+}
+
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("#studentQuerySubmitBtn");
+  if (!btn) return;
+
+  const statusEl = document.getElementById("studentQueryStatus");
+  const rankVal = (document.getElementById("studentQueryRank")?.value || "").trim().slice(0, 20);
+  const yearVal = (document.getElementById("studentQueryYear")?.value || "").trim().slice(0, 40);
+  const msgVal = (document.getElementById("studentQueryText")?.value || "").trim().slice(0, 1000);
+
+  if (!msgVal) {
+    if (statusEl) statusEl.textContent = "कृपया अपना सवाल या कमेंट लिखें।";
+    return;
+  }
+
+  if (!ensureFirestoreBridge()) {
+    if (statusEl) statusEl.textContent = "Firestore ready नहीं है — Console चेक करें।";
+    return;
+  }
+
+  const activeUser = window.auth?.currentUser || (typeof currentUser !== "undefined" ? currentUser : null);
+
+  try {
+    btn.disabled = true;
+    const { collection, addDoc, serverTimestamp } = window.firestoreApi;
+    await addDoc(collection(window.db, "queries"), {
+      uid: activeUser?.uid || null,
+      studentEmail: activeUser?.email || "Guest",
+      rank: rankVal || "-",
+      yearRound: yearVal || "-",
+      message: msgVal,
+      status: "open",
+      createdAt: serverTimestamp()
+    });
+    document.getElementById("studentQueryText").value = "";
+    if (statusEl) statusEl.textContent = "आपकी क्वेरी Firestore में सेव हो गई है!";
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `क्वेरी सेव नहीं हो सकी: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
