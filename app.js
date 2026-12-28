@@ -1040,7 +1040,6 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
     if (statusEl) statusEl.textContent = `अपलोड त्रुटि: ${err.message}`;
   }
 });
-
 async function loadAdminDashboard() {
   const tbody = document.getElementById("adminUsersBody");
   const statusEl = document.getElementById("adminStatusMsg");
@@ -1167,8 +1166,93 @@ window.toggleStudentPaid = async function (uid, nextPaidState) {
   }
 };
 
+async function loadAdminQueries() {
+  const tbody = document.getElementById("adminQueriesBody");
+  const statusEl = document.getElementById("adminStatusMsg");
+  if (!tbody) return;
+
+  if (!db) {
+    tbody.innerHTML = `<tr><td colspan="4">Firestore initialized नहीं है।</td></tr>`;
+    return;
+  }
+  if (!isAdmin) {
+    tbody.innerHTML = `<tr><td colspan="4">Admin लॉगिन के बाद क्वेरीज़ दिखेंगी...</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = `<tr><td colspan="4">क्वेरीज़ लोड हो रही हैं...</td></tr>`;
+
+  try {
+    const snap = await db.collection("queries").limit(200).get();
+    const items = [];
+    snap.forEach((doc) => {
+      items.push({ id: doc.id, data: doc.data() || {} });
+    });
+
+    items.sort((a, b) => {
+      const ta = a.data.createdAt?.toMillis ? a.data.createdAt.toMillis() : 0;
+      const tb = b.data.createdAt?.toMillis ? b.data.createdAt.toMillis() : 0;
+      return tb - ta;
+    });
+
+    if (!items.length) {
+      tbody.innerHTML = `<tr><td colspan="4">अभी कोई स्टूडेंट क्वेरी नहीं मिली।</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = items.map(({ id, data: q }) => {
+      const student = q.studentEmail || q.uid || "Guest";
+      const yrRank = `${q.yearRound || "-"} / Rank: ${q.rank || "-"}`;
+      const status = q.status || "open";
+      const isResolved = status === "resolved";
+
+      return `
+        <tr>
+          <td>${escapeHtml(student)}</td>
+          <td>${escapeHtml(yrRank)}</td>
+          <td>${escapeHtml(q.message || "")}</td>
+          <td>
+            <span>${escapeHtml(status)}</span>
+            <button type="button" style="margin-left:8px;" onclick="toggleQueryStatus('${escapeHtml(id)}', '${isResolved ? "open" : "resolved"}')">
+              ${isResolved ? "Reopen" : "Mark Done"}
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  } catch (err) {
+    console.error("loadAdminQueries error:", err);
+    tbody.innerHTML = `<tr><td colspan="4">Error: ${escapeHtml(err.message || String(err))}</td></tr>`;
+    if (statusEl) statusEl.textContent = `Queries Error: ${err.message || err}`;
+  }
+}
+
+window.loadAdminQueries = loadAdminQueries;
+
+window.toggleQueryStatus = async function (docId, nextStatus) {
+  if (!db || !isAdmin || !docId) return;
+  try {
+    await db.collection("queries").doc(docId).set(
+      {
+        status: nextStatus,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        updatedBy: currentUser?.uid || null
+      },
+      { merge: true }
+    );
+    await loadAdminQueries();
+  } catch (err) {
+    console.error("toggleQueryStatus error:", err);
+  }
+};
+
 document.getElementById("adminRefreshDashboardBtn")?.addEventListener("click", async () => {
   await loadAdminDashboard();
+  await loadAdminQueries();
+});
+
+document.getElementById("adminRefreshQueriesBtn")?.addEventListener("click", async () => {
+  await loadAdminQueries();
 });
 
 // Excel/CSV/JSON को सीधे cleaned JSON फ़ाइल में डाउनलोड करने के लिए
