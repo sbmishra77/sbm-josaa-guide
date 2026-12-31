@@ -1,1 +1,23 @@
-[]
+[
+  {
+    "year": 2026,
+    "institute_type": "IIT",
+    "institute": "Indian Institute of Technology Bombay",
+    "program": "Computer Science and Engineering (4 Years, Bachelor of Technology)",
+    "quota": "All India",
+    "seat_pool": "Gender-Neutral",
+    "OPEN": 145,
+    "OPEN-PwD": 8,
+    "GEN-EWS": 36,
+    "GEN-EWS-PwD": 2,
+    "SC": 54,
+    "SC-PwD": 3,
+    "ST": 27,
+    "ST-PwD": 1,
+    "OBC-NCL": 98,
+    "OBC-NCL-PwD": 5,
+    "total_pool": 380,
+    "seat_capacity": 475,
+    "female_supernumerary": 95
+  }
+]
