@@ -1418,3 +1418,70 @@ aside .nav-item {
   max-height: 220px;
   object-fit: cover;
 }
+
+.matrix-scroll-wrap {
+  overflow-x: auto;
+  max-height: 560px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.matrix-table th,
+.matrix-table td {
+  border: 1px solid #cbd5e1;
+  padding: 6px 8px;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.matrix-table thead th {
+  position: sticky;
+  top: 0;
+  background: #334155;
+  color: #ffffff;
+  z-index: 2;
+}
+
+.matrix-table td.left-col,
+.matrix-table th.left-col {
+  text-align: left;
+}
+
+.matrix-table tbody tr:nth-child(even) {
+  background: #f8fafc;
+}
+
+.josaa-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.josaa-seat-btn,
+.josaa-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid #1d4ed8;
+}
+
+.josaa-seat-btn {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.josaa-toggle-btn {
+  background: #ffffff;
+  color: #1d4ed8;
+}

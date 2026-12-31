@@ -377,7 +377,12 @@ function detectYear(row, fallbackYear = 2026) {
   return m ? Number(m[1]) : fallbackYear;
 }
 
-function normalizeRows(raw, fallbackYear = 2026) {
+function extractRoundFromFilename(filename = "") {
+  const m = String(filename).match(/(?:^|[_-\s])r(?:ound)?[_-\s]?([1-6])(?:\b|[_.-])/i);
+  return m ? Number(m[1]) : null;
+}
+
+function normalizeRows(raw, fallbackYear = 2026, fallbackRound = null) {
   if (!Array.isArray(raw)) return [];
   return raw
     .map((r) => {
@@ -397,9 +402,20 @@ function normalizeRows(raw, fallbackYear = 2026) {
         high = orNum;
       }
 
+      const rawRound =
+        r.round ??
+        r.Round ??
+        r.ROUND ??
+        r.round_no ??
+        r["Round No"] ??
+        r.roundName ??
+        fallbackRound;
+
+      const parsedRound = normalizeRoundNum(rawRound);
+
       return {
         year: detectYear(r, fallbackYear),
-        round: normalizeRoundNum(r.round ?? r.ROUND) ?? String(r.round ?? r.ROUND ?? "").trim(),
+        round: parsedRound ?? (rawRound != null ? String(rawRound).trim() : ""),
         institute: String(r.institute ?? r.Institute ?? "").trim(),
         program: String(r.program ?? r["Academic Program Name"] ?? "").trim(),
         quota: String(r.quota ?? r.Quota ?? "").trim(),
@@ -439,7 +455,11 @@ async function parseDatasetFiles(files, fallbackYear = 2026) {
       throw new Error(`${file.name} समर्थित नहीं है। कृपया .xlsx, .xls, .csv या .json चुनें।`);
     }
 
-    const normalized = normalizeRows(rows, yr).map((r) => ({ ...r, year: r.year || yr }));
+    const fileRound = extractRoundFromFilename(file.name);
+    const normalized = normalizeRows(rows, yr, fileRound).map((r) => ({
+      ...r,
+      year: r.year || yr
+    }));
     mergedNormalized = mergedNormalized.concat(normalized);
     rawExportRows = rawExportRows.concat(normalized);
   }
@@ -1007,6 +1027,12 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
     if (typeof syncRoundOptionsForYear === "function") {
       syncRoundOptionsForYear();
     }
+    if (typeof populateMatrixFilters === "function") {
+      populateMatrixFilters(true);
+    }
+    if (typeof renderRoundMatrixAnalytics === "function") {
+      renderRoundMatrixAnalytics();
+    }
 
     const rankVal = Number(document.getElementById("rankInput")?.value || 0);
     if (rankVal > 0) {
@@ -1040,6 +1066,7 @@ document.getElementById("adminUploadBtn")?.addEventListener("click", async () =>
     if (statusEl) statusEl.textContent = `अपलोड त्रुटि: ${err.message}`;
   }
 });
+
 async function loadAdminDashboard() {
   const tbody = document.getElementById("adminUsersBody");
   const statusEl = document.getElementById("adminStatusMsg");
@@ -1255,11 +1282,85 @@ document.getElementById("adminRefreshQueriesBtn")?.addEventListener("click", asy
   await loadAdminQueries();
 });
 
+// Helper: Round को "R1", "R2", "R3", "R4", "R5", "R6" में normalize करना
+function normalizeRoundValue(rawRound, fallbackRound = "") {
+  const candidate = String(rawRound ?? "").trim() || String(fallbackRound ?? "").trim();
+  if (!candidate) return "";
+
+  const lower = candidate.toLowerCase();
+  const wordMap = {
+    first: "R1",
+    second: "R2",
+    third: "R3",
+    fourth: "R4",
+    fifth: "R5",
+    sixth: "R6"
+  };
+  if (wordMap[lower]) return wordMap[lower];
+
+  const match = candidate.match(/(\d+)/);
+  if (match) return `R${Number(match[1])}`;
+
+  return candidate.toUpperCase();
+}
+
+// Helper: JSON फ़ाइल डाउनलोड करने के लिए
+function triggerJsonDownload(data, filename) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
+    type: "application/json;charset=utf-8"
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// Helper: rows को clean + deduplicated बनाना (round blank न रहे)
+function buildCleanExportRows(rows, yearVal, fallbackRound = "") {
+  const uniqueMap = new Map();
+
+  for (const r of rows || []) {
+    const normalizedRound = normalizeRoundValue(
+      r.round ?? r.Round ?? r.ROUND ?? r.round_no ?? r.roundName,
+      fallbackRound
+    );
+    const cleanRow = {
+      ...r,
+      year: Number(r.year ?? r.Year ?? yearVal) || yearVal,
+      round: normalizedRound
+    };
+
+    const key = [
+      cleanRow.year,
+      cleanRow.round,
+      cleanRow.institute ?? "",
+      cleanRow.program ?? "",
+      cleanRow.quota ?? "",
+      cleanRow.seat_type ?? "",
+      cleanRow.gender ?? "",
+      cleanRow.or ?? "",
+      cleanRow.cr ?? ""
+    ].join("||");
+
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, cleanRow);
+    }
+  }
+
+  return [...uniqueMap.values()];
+}
+
 // Excel/CSV/JSON को सीधे cleaned JSON फ़ाइल में डाउनलोड करने के लिए
+// (यदि HTML में adminRoundSelect हो तो selected round के हिसाब से, वरना ALL rounds की cleaned JSON और उपलब्ध rounds की अलग-अलग JSON)
 document.getElementById("adminDownloadJsonBtn")?.addEventListener("click", async () => {
   const statusEl = document.getElementById("adminStatusMsg");
   const fileInput = document.getElementById("adminJsonFile");
   const yearVal = Number(document.getElementById("adminYearInput")?.value) || 2026;
+  const roundSelectVal = document.getElementById("adminRoundSelect")?.value || "ALL";
   const files = fileInput?.files ? [...fileInput.files] : [];
 
   if (!files.length) {
@@ -1268,32 +1369,47 @@ document.getElementById("adminDownloadJsonBtn")?.addEventListener("click", async
   }
 
   try {
+    const fallbackRound = roundSelectVal !== "ALL" ? roundSelectVal : "";
     const { rawExportRows } = await parseDatasetFiles(files, yearVal);
-    const uniqueExportMap = new Map();
-    for (const r of rawExportRows) {
-      const key = [
-        r.year,
-        r.round,
-        r.institute,
-        r.program,
-        r.quota,
-        r.seat_type,
-        r.gender,
-        r.or ?? "",
-        r.cr ?? ""
-      ].join("||");
-      uniqueExportMap.set(key, r);
-    }
-    const cleanExportRows = [...uniqueExportMap.values()];
+    const cleanExportRows = buildCleanExportRows(rawExportRows, yearVal, fallbackRound);
 
-    const blob = new Blob([JSON.stringify(cleanExportRows, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `data_${yearVal}_cleaned.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    if (!cleanExportRows.length) {
+      if (statusEl) statusEl.textContent = "फ़ाइल में एक्सपोर्ट करने योग्य रिकॉर्ड नहीं मिले।";
+      return;
+    }
+
+    const blankRoundCount = cleanExportRows.filter((r) => !r.round).length;
+
+    // 1) Combined year JSON डाउनलोड
+    const combinedFilename =
+      roundSelectVal !== "ALL"
+        ? `data_${yearVal}_${normalizeRoundValue(roundSelectVal)}_cleaned.json`
+        : `data_${yearVal}_cleaned.json`;
+    triggerJsonDownload(cleanExportRows, combinedFilename);
+
+    // 2) यदि ALL चुना है, तो हर round की अलग-अलग JSON भी डाउनलोड करें (थोड़े अंतराल के साथ)
+    const roundsPresent = [...new Set(cleanExportRows.map((r) => r.round).filter(Boolean))].sort();
+    let separateCount = 0;
+
+    if (roundSelectVal === "ALL" && roundsPresent.length > 1) {
+      roundsPresent.forEach((rnd, idx) => {
+        const roundRows = cleanExportRows.filter((r) => r.round === rnd);
+        setTimeout(() => {
+          triggerJsonDownload(roundRows, `data_${yearVal}_${rnd}_cleaned.json`);
+        }, (idx + 1) * 350);
+        separateCount++;
+      });
+    }
+
     if (statusEl) {
-      statusEl.textContent = `data_${yearVal}_cleaned.json तैयार (${cleanExportRows.length.toLocaleString()} unique रिकॉर्ड्स)।`;
+      const roundInfo = separateCount
+        ? ` + ${separateCount} round-wise files (${roundsPresent.join(", ")})`
+        : ` | Round: ${roundsPresent.join(", ") || "N/A"}`;
+      const warnInfo = blankRoundCount
+        ? ` | चेतावनी: ${blankRoundCount} rows में round खाली है`
+        : "";
+      statusEl.textContent =
+        `${combinedFilename} तैयार (${cleanExportRows.length.toLocaleString()} unique रिकॉर्ड्स${roundInfo}${warnInfo})।`;
     }
   } catch (err) {
     if (statusEl) statusEl.textContent = `JSON कन्वर्ज़न त्रुटि: ${err.message}`;
@@ -1439,6 +1555,7 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
   initFirebase();
   const candidateYears = [2026, 2025, 2024, 2023, 2022];
   let merged = [];
+
   for (const yr of candidateYears) {
     try {
       const res = await fetch(`Data/data_${yr}_cleaned.json`);
@@ -1447,19 +1564,58 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
         continue;
       }
       const rawJson = await res.json();
-      const normalized = normalizeRows(rawJson, yr);
+      const normalized = normalizeRows(rawJson, yr).map((row) => ({
+        ...row,
+        round: row.round && String(row.round).trim() ? String(row.round).trim() : "Round N/A"
+      }));
+
       console.log(`Year ${yr}: raw=${Array.isArray(rawJson) ? rawJson.length : 0}, normalized=${normalized.length}`);
       merged = merged.concat(normalized);
     } catch (err) {
       console.error(`Year ${yr} load error:`, err);
     }
   }
+
   if (merged.length) {
     rawDataset = merged;
     document.getElementById("recordCount").textContent = `लोड रिकॉर्ड्स: ${rawDataset.length.toLocaleString()}`;
     syncRoundOptionsForYear();
     renderRoundAnalytics();
+    window.allCutoffRows = rawDataset;
+    renderCutoffInfographic(window.allCutoffRows);
     resetPredictorScreen();
+    populateMatrixFilters(true);
+
+    const matrixRoundSelect = document.getElementById("matrixRoundSelect");
+    const matrixYearSelect = document.getElementById("matrixYearSelect");
+    if (matrixRoundSelect && matrixYearSelect) {
+      const syncMatrixRounds = () => {
+        const selectedYear = matrixYearSelect.value;
+        const roundsForYear = [...new Set(
+          rawDataset
+            .filter((r) => selectedYear === "ALL" || String(r.year) === String(selectedYear))
+            .map((r) => String(r.round || "").trim())
+            .filter(Boolean)
+        )];
+        const existingValues = new Set([...matrixRoundSelect.options].map((o) => o.value));
+        roundsForYear.forEach((rnd) => {
+          if (!existingValues.has(rnd)) {
+            const opt = document.createElement("option");
+            opt.value = rnd;
+            opt.textContent = rnd;
+            matrixRoundSelect.appendChild(opt);
+          }
+        });
+      };
+
+      syncMatrixRounds();
+      matrixYearSelect.addEventListener("change", () => {
+        syncMatrixRounds();
+        renderRoundMatrixAnalytics();
+      });
+    }
+
+    renderRoundMatrixAnalytics();
   } else {
     document.getElementById("recordCount").textContent = "Data/data_2026_cleaned.json उपलब्ध नहीं";
   }
@@ -1927,4 +2083,670 @@ document.addEventListener("click", async (e) => {
   } finally {
     btn.disabled = false;
   }
+});
+
+function detectInstituteType(row) {
+  const name = String(row.institute || row.Institute || row.college || "").toUpperCase();
+  if (name.includes("INDIAN INSTITUTE OF INFORMATION TECHNOLOGY") || name.includes("IIIT")) return "IIIT";
+  if (name.includes("INDIAN INSTITUTE OF TECHNOLOGY") || /\bIIT\b/.test(name)) return "IIT";
+  if (name.includes("NATIONAL INSTITUTE OF TECHNOLOGY") || /\bNIT\b/.test(name)) return "NIT";
+  return "GFTI";
+}
+
+function renderCutoffInfographic(datasetRows) {
+  const instType = document.getElementById("analyticsInstituteType")?.value || "ALL";
+  const year = document.getElementById("analyticsYear")?.value || "";
+  const category = document.getElementById("analyticsCategory")?.value || "";
+  const round = document.getElementById("analyticsRound")?.value || "";
+
+  const filtered = (datasetRows || []).filter((r) => {
+    if (instType !== "ALL" && detectInstituteType(r) !== instType) return false;
+    if (year && String(r.year ?? r.Year ?? "") !== year) return false;
+    if (category && String(r.category ?? r.Category ?? "") !== category) return false;
+    if (round && String(r.round ?? r.Round ?? "") !== round) return false;
+    return true;
+  });
+
+  const closings = filtered
+    .map((r) => Number(r.closingRank ?? r.closing_rank ?? r.Closing ?? r.close))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
+
+  const openings = filtered
+    .map((r) => Number(r.openingRank ?? r.opening_rank ?? r.Opening ?? r.open))
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+  const countEl = document.getElementById("kpiCount");
+  const openEl = document.getElementById("kpiOpen");
+  const medEl = document.getElementById("kpiMedian");
+  const closeEl = document.getElementById("kpiClose");
+  const barsEl = document.getElementById("analyticsBars");
+
+  if (countEl) countEl.textContent = filtered.length.toLocaleString();
+  if (openEl) openEl.textContent = openings.length ? Math.min(...openings).toLocaleString() : "-";
+  if (medEl) {
+    const mid = closings.length ? closings[Math.floor(closings.length / 2)] : null;
+    medEl.textContent = mid ? mid.toLocaleString() : "-";
+  }
+  if (closeEl) closeEl.textContent = closings.length ? Math.max(...closings).toLocaleString() : "-";
+
+  if (!barsEl) return;
+  const topBranches = filtered.slice(0, 8);
+  const maxVal = Math.max(...closings, 1);
+
+  barsEl.innerHTML = topBranches.length
+    ? topBranches
+        .map((r) => {
+          const c = Number(r.closingRank ?? r.closing_rank ?? r.Closing ?? r.close) || 0;
+          const pct = Math.max(6, Math.min(100, Math.round((c / maxVal) * 100)));
+          const label = `${r.institute || r.college || ""} — ${r.branch || r.academicProgramName || ""}`;
+          return `
+            <div class="bar-row">
+              <div class="bar-label" title="${escapeHtml(label)}">${escapeHtml(label)}</div>
+              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+              <div class="bar-val">${c ? c.toLocaleString() : "-"}</div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="muted">इस फ़िल्टर के लिए कोई रिकॉर्ड नहीं मिला।</div>`;
+}
+
+["analyticsInstituteType", "analyticsYear", "analyticsCategory", "analyticsRound"].forEach((id) => {
+  document.getElementById(id)?.addEventListener("change", () => {
+    renderCutoffInfographic(window.allCutoffRows || window.predictorData || []);
+  });
+});
+
+function detectInstituteCategory(name) {
+  const s = String(name || "").toUpperCase();
+  if (s.includes("INDIAN INSTITUTE OF INFORMATION TECHNOLOGY") || /\bIIIT\b/.test(s)) return "IIIT";
+  if (s.includes("INDIAN INSTITUTE OF TECHNOLOGY") || /\bIIT\b/.test(s)) return "IIT";
+  if (s.includes("NATIONAL INSTITUTE OF TECHNOLOGY") || /\bNIT\b/.test(s)) return "NIT";
+  return "GFTI";
+}
+
+function fillSelectOptions(selectEl, values, includeAllLabel = "All") {
+  if (!selectEl) return;
+  const prev = selectEl.value;
+  const list = [...new Set(values.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
+  const opts = [];
+  if (includeAllLabel !== null) {
+    opts.push(`<option value="ALL">${escapeHtml(includeAllLabel)}</option>`);
+  }
+  for (const v of list) {
+    opts.push(`<option value="${escapeHtml(String(v))}">${escapeHtml(String(v))}</option>`);
+  }
+  selectEl.innerHTML = opts.join("");
+  if (prev && [...selectEl.options].some((o) => o.value === prev)) {
+    selectEl.value = prev;
+  }
+}
+
+function populateMatrixFilters(keepInstitute = true) {
+  const rows = Array.isArray(rawDataset) ? rawDataset : [];
+  const instTypeEl = document.getElementById("matrixInstTypeSelect");
+  const instEl = document.getElementById("matrixInstituteSelect");
+  const yearEl = document.getElementById("matrixYearSelect");
+  const quotaEl = document.getElementById("matrixQuotaSelect");
+  const seatEl = document.getElementById("matrixSeatTypeSelect");
+  const genderEl = document.getElementById("matrixGenderSelect");
+  if (!instEl) return;
+
+  const instType = instTypeEl?.value || "ALL";
+  const typeFiltered = rows.filter((r) => instType === "ALL" || detectInstituteCategory(r.institute) === instType);
+
+  const prevInst = keepInstitute ? instEl.value : "";
+  const institutes = [...new Set(typeFiltered.map((r) => r.institute).filter(Boolean))].sort();
+  instEl.innerHTML = institutes
+    .map((inst) => `<option value="${escapeHtml(inst)}">${escapeHtml(inst)}</option>`)
+    .join("");
+
+  if (prevInst && institutes.includes(prevInst)) {
+    instEl.value = prevInst;
+  } else if (institutes.length) {
+    const bbsr = institutes.find((x) => x.toLowerCase().includes("bhubaneswar") || x.toLowerCase().includes("bhubaneshwar"));
+    instEl.value = bbsr || institutes[0];
+  }
+
+  const selectedInst = instEl.value;
+  const instRows = typeFiltered.filter((r) => r.institute === selectedInst);
+
+  fillSelectOptions(yearEl, instRows.map((r) => String(r.year)), "All Years");
+  fillSelectOptions(quotaEl, instRows.map((r) => r.quota), "ALL");
+  fillSelectOptions(seatEl, instRows.map((r) => r.seat_type), "ALL");
+  fillSelectOptions(genderEl, instRows.map((r) => r.gender), "ALL");
+}
+
+window.matrixSearchTriggered = false;
+
+function resetMatrixTableToBlank(message = "कृपया Institute Type (IIT / NIT / IIIT / GFTI) और Institute चुनें, फिर Search Matrix दबाएँ।") {
+  const headEl = document.getElementById("roundMatrixHead");
+  const bodyEl = document.getElementById("roundMatrixBody");
+  const noteEl = document.getElementById("matrixSummaryNote");
+
+  if (headEl) headEl.innerHTML = "";
+  if (bodyEl) {
+    bodyEl.innerHTML = `<tr><td colspan="7" style="text-align:center;">${escapeHtml(message)}</td></tr>`;
+  }
+  if (noteEl) {
+    noteEl.textContent = "Mode: Exact JSON Values (No Average) | Search Matrix दबाने पर डेटा दिखेगा";
+  }
+}
+
+document.getElementById("matrixSearchBtn")?.addEventListener("click", () => {
+  const instType = document.getElementById("matrixInstTypeSelect")?.value || "";
+  const institute = document.getElementById("matrixInstituteSelect")?.value || "";
+
+  if (!instType || instType === "ALL" || !institute) {
+    window.matrixSearchTriggered = false;
+    resetMatrixTableToBlank("पहले IIT / NIT / IIIT / GFTI और Institute चुनें, फिर Search Matrix दबाएँ।");
+    return;
+  }
+
+  window.matrixSearchTriggered = true;
+  renderRoundMatrixAnalytics();
+});
+
+function renderRoundMatrixAnalytics() {
+  const headEl = document.getElementById("roundMatrixHead");
+  const bodyEl = document.getElementById("roundMatrixBody");
+  const noteEl = document.getElementById("matrixSummaryNote");
+  if (!headEl || !bodyEl) return;
+
+  // Hard guard: Search Matrix दबाए बिना कभी टेबल रेंडर न हो
+  if (!window.matrixSearchTriggered) {
+    resetMatrixTableToBlank();
+    return;
+  }
+
+  const rows = Array.isArray(rawDataset) ? rawDataset : [];
+  if (!rows.length) {
+    headEl.innerHTML = "";
+    bodyEl.innerHTML = `<tr><td>डेटा लोड नहीं हुआ है।</td></tr>`;
+    return;
+  }
+
+  const instType = document.getElementById("matrixInstTypeSelect")?.value || "ALL";
+  const institute = document.getElementById("matrixInstituteSelect")?.value || "";
+  const year = document.getElementById("matrixYearSelect")?.value || "ALL";
+  const quota = document.getElementById("matrixQuotaSelect")?.value || "ALL";
+  const seatType = document.getElementById("matrixSeatTypeSelect")?.value || "ALL";
+  const gender = document.getElementById("matrixGenderSelect")?.value || "ALL";
+  const roundFilter = document.getElementById("matrixRoundSelect")?.value || "ALL";
+
+  const filtered = rows.filter((r) => {
+    if (instType !== "ALL" && detectInstituteCategory(r.institute) !== instType) return false;
+    if (institute && r.institute !== institute) return false;
+    if (year !== "ALL" && String(r.year) !== String(year)) return false;
+    if (quota !== "ALL" && r.quota !== quota) return false;
+    if (seatType !== "ALL" && r.seat_type !== seatType) return false;
+    if (gender !== "ALL" && r.gender !== gender) return false;
+    return true;
+  });
+
+  // Group rows by exact (Institute + Program + Quota + Seat Type + Gender) — NO averaging
+  const grouped = new Map();
+  const presentRoundsSet = new Set();
+
+  for (const r of filtered) {
+    const key = `${r.institute}||${r.program}||${r.quota}||${r.seat_type}||${r.gender}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        institute: r.institute,
+        program: r.program,
+        quota: r.quota,
+        seat_type: r.seat_type,
+        gender: r.gender,
+        rounds: {}
+      });
+    }
+
+    const rNum = normalizeRoundNum(r.round);
+    const roundKey = rNum != null ? String(rNum) : (String(r.round || "").trim() || "Round N/A");
+
+    grouped.get(key).rounds[roundKey] = { or: r.or, cr: r.cr };
+    if (r.or != null || r.cr != null) {
+      presentRoundsSet.add(roundKey);
+    }
+  }
+
+  const availableRounds = [...presentRoundsSet].sort((a, b) => {
+    const aNum = Number(a);
+    const bNum = Number(b);
+    const aIsNum = !Number.isNaN(aNum) && String(a).trim() !== "";
+    const bIsNum = !Number.isNaN(bNum) && String(b).trim() !== "";
+    if (aIsNum && bIsNum) return aNum - bNum;
+    if (aIsNum) return -1;
+    if (bIsNum) return 1;
+    return String(a).localeCompare(String(b));
+  });
+
+  const roundsToShow =
+    roundFilter === "ALL"
+      ? availableRounds
+      : availableRounds.filter((rd) => String(rd) === String(roundFilter));
+
+  const roundSelectEl = document.getElementById("matrixRoundSelect");
+  if (roundSelectEl) {
+    const prevRound = roundSelectEl.value;
+    const labelRange = availableRounds.length
+      ? `${availableRounds[0]}–${availableRounds[availableRounds.length - 1]}`
+      : "None";
+    roundSelectEl.innerHTML =
+      `<option value="ALL">All Rounds (${escapeHtml(labelRange)})</option>` +
+      availableRounds
+        .map((rd) => {
+          const isNum = !Number.isNaN(Number(rd)) && String(rd).trim() !== "";
+          const label = isNum ? `Round ${rd}` : String(rd);
+          return `<option value="${escapeHtml(String(rd))}">${escapeHtml(label)}</option>`;
+        })
+        .join("");
+
+    if (prevRound === "ALL" || availableRounds.some((rd) => String(rd) === String(prevRound))) {
+      roundSelectEl.value = prevRound;
+    } else {
+      roundSelectEl.value = "ALL";
+    }
+  }
+
+  const roundGroupThs = roundsToShow
+    .map((rd) => {
+      const isNum = !Number.isNaN(Number(rd)) && String(rd).trim() !== "";
+      const heading = isNum ? `ROUND-${rd}` : String(rd).toUpperCase();
+      return `<th colspan="2">${escapeHtml(heading)}</th>`;
+    })
+    .join("");
+
+  const roundSubThs = roundsToShow
+    .map(() => `<th>Opening Rank</th><th>Closing Rank</th>`)
+    .join("");
+
+  headEl.innerHTML = `
+    <tr>
+      <th rowspan="2" class="left-col">Institute</th>
+      <th rowspan="2" class="left-col">Academic Program Name</th>
+      <th rowspan="2">Quota</th>
+      <th rowspan="2">Seat Type</th>
+      <th rowspan="2">Gender</th>
+      ${roundGroupThs}
+    </tr>
+    <tr>
+      ${roundSubThs}
+    </tr>
+  `;
+
+  const list = [...grouped.values()].sort(
+    (a, b) =>
+      a.program.localeCompare(b.program) ||
+      a.seat_type.localeCompare(b.seat_type) ||
+      a.gender.localeCompare(b.gender)
+  );
+
+  if (noteEl) {
+    const roundsTxt = availableRounds.length
+      ? availableRounds
+          .map((rd) => (!Number.isNaN(Number(rd)) && String(rd).trim() !== "" ? `R${rd}` : String(rd)))
+          .join(", ")
+      : "कोई नहीं";
+    noteEl.textContent = `Institute: ${institute || "All"} | Year: ${year} | Rows: ${list.length} | Rounds Available: ${roundsTxt} | Mode: Exact JSON Values (No Average)`;
+  }
+
+  if (!list.length || !roundsToShow.length) {
+    bodyEl.innerHTML = `<tr><td colspan="${5 + roundsToShow.length * 2}">इस फ़िल्टर के लिए कोई रिकॉर्ड नहीं मिला।</td></tr>`;
+    return;
+  }
+
+  bodyEl.innerHTML = list
+    .map((item) => {
+      const cells = roundsToShow
+        .map((rd) => {
+          const entry = item.rounds[String(rd)];
+          const orTxt = entry?.or != null ? Number(entry.or).toLocaleString() : "-";
+          const crTxt = entry?.cr != null ? Number(entry.cr).toLocaleString() : "-";
+          return `<td>${escapeHtml(orTxt)}</td><td>${escapeHtml(crTxt)}</td>`;
+        })
+        .join("");
+
+      return `
+        <tr>
+          <td class="left-col">${escapeHtml(item.institute)}</td>
+          <td class="left-col">${escapeHtml(item.program)}</td>
+          <td>${escapeHtml(item.quota)}</td>
+          <td>${escapeHtml(item.seat_type)}</td>
+          <td>${escapeHtml(item.gender)}</td>
+          ${cells}
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+
+document.getElementById("matrixInstTypeSelect")?.addEventListener("change", () => {
+  populateMatrixFilters(false);
+  renderRoundMatrixAnalytics();
+});
+document.getElementById("matrixInstituteSelect")?.addEventListener("change", () => {
+  populateMatrixFilters(true);
+  renderRoundMatrixAnalytics();
+});
+["matrixYearSelect", "matrixQuotaSelect", "matrixSeatTypeSelect", "matrixGenderSelect", "matrixRoundSelect"].forEach((id) => {
+  document.getElementById(id)?.addEventListener("change", renderRoundMatrixAnalytics);
+});
+
+// JSON लोड होने के बाद इसे कॉल करें (init() और adminUploadBtn के अंदर जहाँ rawDataset सेट होता है)
+if (Array.isArray(rawDataset) && rawDataset.length) {
+  populateMatrixFilters(true);
+  renderRoundMatrixAnalytics();
+}
+
+
+const JOSAA_SEAT_MATRIX_URL =
+  "https://josaa.admissions.nic.in/applicant/seatmatrix/seatmatrixinfo.aspx";
+
+const SEAT_CATS = [
+  "OPEN",
+  "OPEN-PwD",
+  "GEN-EWS",
+  "GEN-EWS-PwD",
+  "SC",
+  "SC-PwD",
+  "ST",
+  "ST-PwD",
+  "OBC-NCL",
+  "OBC-NCL-PwD",
+];
+
+let seatMatrixRows = [];
+
+function getSeatMatrixContainer() {
+  return (
+    document.getElementById("seatMatrixTableWrap") ||
+    document.querySelector(".seat-matrix-table-wrap") ||
+    document.getElementById("seatMatrixBody")?.closest(".table-responsive, .table-wrap, table") ||
+    null
+  );
+}
+
+function initSeatMatrixToggle() {
+  const toggleBtn =
+    document.getElementById("toggleLegacySeatTableBtn") ||
+    document.getElementById("toggleSeatMatrixBtn");
+  const container = getSeatMatrixContainer();
+  if (!toggleBtn || !container) return;
+
+  const syncLabel = () => {
+    const isHidden = container.classList.contains("hidden") || container.style.display === "none";
+    toggleBtn.textContent = isHidden ? "Show Seat Matrix Table" : "Hide Seat Matrix Table";
+    toggleBtn.setAttribute("aria-expanded", String(!isHidden));
+  };
+
+  if (!toggleBtn.dataset.toggleBound) {
+    toggleBtn.dataset.toggleBound = "true";
+    toggleBtn.addEventListener("click", () => {
+      container.classList.toggle("hidden");
+      if (!container.classList.contains("hidden")) {
+        container.style.display = "";
+      }
+      syncLabel();
+    });
+  }
+
+  syncLabel();
+}
+
+async function loadSeatMatrix2026() {
+  const statusEl = document.getElementById("seatMatrixStatus");
+  const noteEl = document.getElementById("seatMatrixNote");
+  try {
+    const res = await fetch("./Data/seat_matrix_2026.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    seatMatrixRows = Array.isArray(data) ? data : [];
+    const msg = seatMatrixRows.length
+      ? `JoSAA 2026 Seat Matrix लोड (${seatMatrixRows.length} rows) • <a href="${JOSAA_SEAT_MATRIX_URL}" target="_blank" rel="noopener">आधिकारिक JoSAA पोर्टल</a>`
+      : `Data/seat_matrix_2026.json खाली है • <a href="${JOSAA_SEAT_MATRIX_URL}" target="_blank" rel="noopener">JoSAA 2026 सीट मैट्रिक्स देखें</a>`;
+    if (statusEl) statusEl.innerHTML = msg;
+    if (noteEl) noteEl.innerHTML = msg;
+  } catch (err) {
+    seatMatrixRows = [];
+    const errMsg = `Data/seat_matrix_2026.json अभी उपलब्ध नहीं है (${err.message}) • <a href="${JOSAA_SEAT_MATRIX_URL}" target="_blank" rel="noopener">JoSAA पोर्टल खोलें</a>`;
+    if (statusEl) statusEl.innerHTML = errMsg;
+    if (noteEl) noteEl.innerHTML = errMsg;
+  }
+  renderSeatMatrixTable();
+}
+
+function loadSeatMatrix() {
+  return loadSeatMatrix2026();
+}
+
+function renderSeatMatrixTable() {
+  const typeVal = document.getElementById("seatTypeFilter")?.value || "IIT";
+  const instVal = document.getElementById("seatInstituteFilter")?.value || "ALL";
+  const quotaVal = document.getElementById("seatQuotaFilter")?.value || "ALL";
+  const catVal = document.getElementById("seatCategoryFilter")?.value || "ALL";
+
+  const filtered = seatMatrixRows.filter((r) => {
+    const okType = typeVal === "ALL" || (r.institute_type || "").toUpperCase() === typeVal.toUpperCase();
+    const okInst = instVal === "ALL" || r.institute === instVal;
+    const okQuota = quotaVal === "ALL" || (r.quota || "All India") === quotaVal;
+    const okCat = catVal === "ALL" || Number(r[catVal] || 0) > 0;
+    return okType && okInst && okQuota && okCat;
+  });
+
+  const totals = Object.fromEntries(SEAT_CATS.map((c) => [c, 0]));
+  let grandTotal = 0;
+
+  const tbody = document.getElementById("seatMatrixBody");
+  const tfoot = document.getElementById("seatMatrixFoot");
+  const badge = document.getElementById("seatMatrixTotalBadge");
+
+  if (!tbody) return;
+
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="16" style="text-align:center;">इस फ़िल्टर के लिए Seat Matrix डेटा नहीं मिला।</td></tr>`;
+    if (tfoot) tfoot.innerHTML = "";
+    if (badge) badge.textContent = "Total Seats: 0";
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((r) => {
+      let rowSum = 0;
+      const cells = SEAT_CATS.map((cat) => {
+        const val = Number(r[cat] || 0);
+        totals[cat] += val;
+        rowSum += val;
+        return `<td>${val}</td>`;
+      }).join("");
+      const totalVal = Number(r.total_pool ?? rowSum);
+      grandTotal += totalVal;
+
+      return `
+        <tr>
+          <td>${r.institute || ""}</td>
+          <td>${r.program || ""}</td>
+          <td>${r.quota || "All India"}</td>
+          <td>${r.seat_pool || "Gender-Neutral"}</td>
+          ${cells}
+          <td><strong>${totalVal}</strong></td>
+          <td>${r.seat_capacity ?? "-"}</td>
+          <td>${r.female_supernumerary ?? "-"}</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  if (badge) badge.textContent = `Total Seats: ${grandTotal.toLocaleString("en-IN")}`;
+
+  if (tfoot) {
+    const footCells = SEAT_CATS.map((c) => `<th>${totals[c].toLocaleString("en-IN")}</th>`).join("");
+    tfoot.innerHTML = `
+      <tr>
+        <th colspan="4">Total (चयनित फ़िल्टर)</th>
+        ${footCells}
+        <th>${grandTotal.toLocaleString("en-IN")}</th>
+        <th colspan="2"></th>
+      </tr>
+    `;
+  }
+}
+
+function getSeatEl(ids) {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) return el;
+  }
+  return null;
+}
+
+function fillSeatSelect(el, values, allLabel = "ALL") {
+  if (!el) return;
+  const prev = el.value;
+  const unique = [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  el.innerHTML =
+    `<option value="ALL">${allLabel}</option>` +
+    unique.map((v) => `<option value="${String(v).replace(/"/g, "&quot;")}">${v}</option>`).join("");
+  if (prev && [...el.options].some((o) => o.value === prev)) {
+    el.value = prev;
+  } else {
+    el.value = "ALL";
+  }
+}
+
+function populateSeatMatrixFilters(keepInstitute = true) {
+  const typeEl = getSeatEl(["seatTypeFilter", "seatInstTypeSelect"]);
+  const instEl = getSeatEl(["seatInstituteFilter", "seatInstituteSelect"]);
+  const quotaEl = getSeatEl(["seatQuotaFilter", "seatQuotaSelect"]);
+  const catEl = getSeatEl(["seatCategoryFilter", "seatCategorySelect"]);
+
+  const selectedType = (typeEl?.value || "ALL").toUpperCase();
+  const typeRows = seatMatrixRows.filter((r) => {
+    const t = String(r.institute_type || "").toUpperCase();
+    return selectedType === "ALL" || t === selectedType;
+  });
+
+  const prevInst = keepInstitute ? instEl?.value : "ALL";
+  fillSeatSelect(instEl, typeRows.map((r) => r.institute), "All Institutes");
+  if (instEl && keepInstitute && prevInst && [...instEl.options].some((o) => o.value === prevInst)) {
+    instEl.value = prevInst;
+  }
+
+  const selectedInst = instEl?.value || "ALL";
+  const scoped = typeRows.filter((r) => selectedInst === "ALL" || r.institute === selectedInst);
+
+  fillSeatSelect(quotaEl, scoped.map((r) => r.quota || "All India"), "ALL");
+  fillSeatSelect(catEl, SEAT_CATS, "ALL");
+}
+
+function bindSeatMatrixEvents() {
+  const typeEl = getSeatEl(["seatTypeFilter", "seatInstTypeSelect"]);
+  const instEl = getSeatEl(["seatInstituteFilter", "seatInstituteSelect"]);
+  const quotaEl = getSeatEl(["seatQuotaFilter", "seatQuotaSelect"]);
+  const catEl = getSeatEl(["seatCategoryFilter", "seatCategorySelect"]);
+
+  typeEl?.addEventListener("change", () => {
+    populateSeatMatrixFilters(false);
+    renderSeatMatrixTable();
+  });
+  instEl?.addEventListener("change", () => {
+    populateSeatMatrixFilters(true);
+    renderSeatMatrixTable();
+  });
+  [quotaEl, catEl].forEach((el) => {
+    el?.addEventListener("change", renderSeatMatrixTable);
+  });
+}
+
+(async function initSeatMatrix2026() {
+  initSeatMatrixToggle();
+  bindSeatMatrixEvents();
+  await loadSeatMatrix2026();
+  populateSeatMatrixFilters(false);
+  renderSeatMatrixTable();
+})();
+
+// --- Cutoff Matrix: Search button दबाने पर ही टेबल रेंडर होगी ---
+let matrixSearchTriggered = false;
+
+function resetMatrixTableToBlank(message = "कृपया Institute Type और Institute चुनें, फिर Search पर क्लिक करें।") {
+  const headEl = document.getElementById("roundMatrixHead");
+  const bodyEl = document.getElementById("roundMatrixBody");
+  const noteEl = document.getElementById("matrixSummaryNote");
+
+  if (headEl) headEl.innerHTML = "";
+  if (bodyEl) {
+    bodyEl.innerHTML = `<tr><td colspan="7" style="text-align:center;">${escapeHtml(message)}</td></tr>`;
+  }
+  if (noteEl) {
+    noteEl.textContent = "Mode: Exact JSON Values (No Average) | Search दबाने पर डेटा दिखेगा";
+  }
+}
+
+document.getElementById("matrixInstTypeSelect")?.addEventListener("change", () => {
+  matrixSearchTriggered = false;
+  populateMatrixFilters(false);
+  resetMatrixTableToBlank("Institute चुनें और Search दबाएँ।");
+});
+
+document.getElementById("matrixInstituteSelect")?.addEventListener("change", () => {
+  matrixSearchTriggered = false;
+  populateMatrixFilters(true);
+  resetMatrixTableToBlank("Search बटन दबाकर Cutoff Matrix देखें।");
+});
+
+["matrixYearSelect", "matrixQuotaSelect", "matrixSeatTypeSelect", "matrixGenderSelect", "matrixRoundSelect"].forEach((id) => {
+  document.getElementById(id)?.addEventListener("change", () => {
+    if (matrixSearchTriggered) {
+      renderRoundMatrixAnalytics();
+    }
+  });
+});
+
+document.getElementById("matrixSearchBtn")?.addEventListener("click", () => {
+  matrixSearchTriggered = true;
+  renderRoundMatrixAnalytics();
+});
+
+// --- Seat Matrix: Institute Dropdown & DOMContentLoaded ---
+function populateSeatInstituteDropdown() {
+  const typeEl = document.getElementById("seatTypeFilter");
+  const instEl = document.getElementById("seatInstituteFilter");
+  if (!instEl) return;
+
+  const selectedType = typeEl?.value || "IIT";
+  const names = [
+    ...new Set(
+      seatMatrixRows
+        .filter(
+          (r) =>
+            selectedType === "ALL" ||
+            (r.institute_type || "").toUpperCase() === selectedType.toUpperCase()
+        )
+        .map((r) => r.institute)
+        .filter(Boolean)
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+
+  instEl.innerHTML =
+    `<option value="ALL">All Institutes</option>` +
+    names.map((n) => `<option value="${n}">${n}</option>`).join("");
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initSeatMatrixToggle();
+  resetMatrixTableToBlank();
+  ["seatTypeFilter", "seatInstituteFilter", "seatQuotaFilter", "seatCategoryFilter"].forEach(
+    (id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("change", () => {
+        if (id === "seatTypeFilter") populateSeatInstituteDropdown();
+        renderSeatMatrixTable();
+      });
+    }
+  );
+  loadSeatMatrix2026().then(populateSeatInstituteDropdown);
 });

@@ -45,7 +45,7 @@
       </div>
 
 
-      <div class="auth-right-panel">
+<div class="auth-right-panel">
         <div class="auth-tabs" role="tablist">
           <button id="tabSignIn" type="button" class="auth-tab active" role="tab" aria-selected="true">
             Sign In
@@ -57,7 +57,7 @@
 
         <h3 id="authHeading" class="auth-heading">Welcome back</h3>
         <p id="authSubheading" class="auth-subheading">
-          Enter your credentials to access your JEE counselling dashboard.
+          Login with your Google ID or email.
         </p>
 
         <form id="emailAuthForm" class="auth-form">
@@ -65,7 +65,7 @@
           <input
             id="authEmail"
             type="email"
-            placeholder="sbmishra@sgsits.ac.in"
+            placeholder="Your email ID or Google account"
             autocomplete="email"
             required
           />
@@ -75,7 +75,7 @@
             <input
               id="authPassword"
               type="password"
-              placeholder="••••••••••••"
+              placeholder="पासवर्ड"
               minlength="6"
               autocomplete="current-password"
               required
@@ -87,7 +87,7 @@
             <span>Minimum 6 characters</span>
             <button id="forgotPasswordBtn" type="button" class="auth-link-btn">Forgot Password?</button>
           </div>
-
+          
           <button id="authSubmitBtn" type="submit" class="auth-submit-btn">Sign In</button>
         </form>
 
@@ -182,7 +182,7 @@
       <nav class="nav-list" aria-label="मुख्य मेन्यू">
         <button type="button" class="nav-item active" data-view="predictor">🎯 College Predictor</button>
         <button type="button" class="nav-item" data-view="choice">📋 Choice-Filling Guide</button>
-        <button type="button" class="nav-item" data-view="analytics">📊 Cutoff Analytics</button>
+        <button type="button" class="nav-item" data-view="analytics">📊 Cutoff Analytics & Seat Matrix</button>
         <button type="button" class="nav-item" data-view="portals">🏛️ Counselling Links</button>
         <button type="button" class="nav-item" data-view="abroad">🌍 Abroad &amp; Alternatives</button>
         <button type="button" class="nav-item" id="adminNavBtn" data-view="admin" style="display:none;">🛡️ Admin Panel</button>
@@ -379,21 +379,117 @@
           </div>
         </section>
 
-        <!-- VIEW 3: ANALYTICS -->
-        <section class="view" id="view-analytics">
-          <div class="panel">
-            <h2>राउंड-वाइज डेटा वितरण</h2>
-            <div class="bars" id="roundBars"></div>
-          </div>
-        </section>
+<!-- VIEW 3: ANALYTICS -->
+<section class="view" id="view-analytics">
+  
+  <!-- 1. SEAT MATRIX (TOP) -->
+  <div
+    class="panel seat-matrix-banner"
+    id="seatMatrixWrap"
+    style="display:flex; align-items:center; justify-content:flex-start; gap:36px; padding:16px 22px; flex-wrap:wrap;"
+  >
+    <div class="seat-matrix-copy" style="flex:0 1 auto; min-width:240px;">
+      <h2 style="margin:0 0 4px 0;">Seat Matrix (JoSAA / Institute Seats)</h2>
+      <p class="muted-sm" style="margin:0;">
+        आधिकारिक संस्थान-वार सीट मैट्रिक्स के लिए JoSAA पोर्टल खोलें •
+        <a href="https://josaa.nic.in/seat-matrix/" target="_blank" rel="noopener noreferrer">आधिकारिक JoSAA पोर्टल</a>
+      </p>
+    </div>
 
-        <!-- VIEW 4: PORTALS -->
+    <div class="josaa-action-bar" id="josaaSeatMatrixBar" style="margin:0 0 0 28px; flex-shrink:0;">
+      <a
+        href="https://josaa.nic.in/seat-matrix/"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="josaa-seat-btn"
+        style="min-height:62px; min-width:245px; padding:14px 26px; display:inline-flex; align-items:center; justify-content:center; font-size:15px; font-weight:600; border-radius:10px; white-space:nowrap; text-decoration:none;"
+      >
+        JoSAA Seat Matrix (Official)
+      </a>
+    </div>
+  </div>
+
+  <!-- 2. ROUND-WISE CUTOFF MATRIX (EXACT OR / CR) -->
+  <div id="roundMatrixAnalyticsWrap" class="panel" style="margin-top: 16px;">
+    <h3>Round-wise Cutoff Matrix (Exact OR / CR)</h3>
+    <p class="muted-sm">
+      Institute, Quota, Category, Gender और Round चुनें — बिना किसी Average के exact डेटा दिखेगा।
+    </p>
+
+    <div class="grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:12px;">
+      <div class="field">
+        <label for="matrixInstTypeSelect">Institute Type</label>
+        <select id="matrixInstTypeSelect">
+          <option value="ALL">All</option>
+          <option value="IIT">IIT</option>
+          <option value="NIT">NIT</option>
+          <option value="IIIT">IIIT</option>
+          <option value="GFTI">GFTI</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="matrixInstituteSelect">Institute</label>
+        <select id="matrixInstituteSelect"></select>
+      </div>
+
+      <div class="field">
+        <label for="matrixYearSelect">Year</label>
+        <select id="matrixYearSelect"></select>
+      </div>
+
+      <div class="field">
+        <label for="matrixQuotaSelect">Quota</label>
+        <select id="matrixQuotaSelect"></select>
+      </div>
+
+      <div class="field">
+        <label for="matrixSeatTypeSelect">Category / Seat Type</label>
+        <select id="matrixSeatTypeSelect"></select>
+      </div>
+
+      <div class="field">
+        <label for="matrixGenderSelect">Gender</label>
+        <select id="matrixGenderSelect"></select>
+      </div>
+
+         <div class="field">
+        <label for="matrixRoundSelect">Round</label>
+        <select id="matrixRoundSelect">
+          <option value="ALL">All Rounds (1–6)</option>
+          <option value="1">Round 1</option>
+          <option value="2">Round 2</option>
+          <option value="3">Round 3</option>
+          <option value="4">Round 4</option>
+          <option value="5">Round 5</option>
+          <option value="6">Round 6</option>
+        </select>
+      </div>
+
+      <div class="field field-action">
+        <label>&nbsp;</label>
+        <button type="button" id="matrixSearchBtn" class="btn">Search Matrix</button>
+      </div>
+    </div>
+
+    <div id="matrixSummaryNote" class="muted-sm" style="margin-bottom:8px;"></div>
+
+    <div class="matrix-scroll-wrap">
+      <table class="data-table matrix-table" id="roundMatrixTable">
+        <thead id="roundMatrixHead"></thead>
+        <tbody id="roundMatrixBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- VIEW 4: PORTALS -->
         <section class="view" id="view-portals">
           <div class="panel">
             <h2>JEE Main, JoSAA, CSAB व State Engineering Counselling Links</h2>
             <div class="portal-grid">
               <a class="portal-card" href="https://jeemain.nta.ac.in/" target="_blank" rel="noopener noreferrer"><strong>JEE Main (NTA)</strong><span>परीक्षा, स्कोरकार्ड व एडमिट कार्ड</span></a>
-              <a class="portal-card" href="https://josaa.nic.in/" target="_blank" rel="noopener noreferrer"><strong>JoSAA Counselling</strong><span>IIT, NIT, IIIT व GFTI सीट आवंटन</span></a>
+              <a class="portal-card" href="https://josaa.nic.in/seat-matrix/" target="_blank" rel="noopener noreferrer"><strong>JoSAA Counselling</strong><span>IIT, NIT, IIIT व GFTI सीट आवंटन</span></a>
               <a class="portal-card" href="https://csab.nic.in/" target="_blank" rel="noopener noreferrer"><strong>CSAB Special Rounds</strong><span>स्पेशल व NEUT काउंसलिंग</span></a>
               <a class="portal-card" href="https://dte.mponline.gov.in/" target="_blank" rel="noopener noreferrer"><strong>MP DTE Counselling</strong><span>मध्य प्रदेश इंजीनियरिंग प्रवेश</span></a>
               <a class="portal-card" href="https://bceceboard.bihar.gov.in/" target="_blank" rel="noopener noreferrer"><strong>BCECE / UGEAC (Bihar)</strong><span>बिहार सरकारी इंजीनियरिंग कॉलेज</span></a>
@@ -421,7 +517,7 @@
           </div>
         </section>
 
-        <!-- VIEW 6: ADMIN PANEL -->
+<!-- VIEW 6: ADMIN PANEL -->
         <section class="view" id="view-admin">
           <div class="panel">
             <h2>Admin Control Center (Data &amp; User Rights)</h2>
@@ -456,6 +552,26 @@
               <button type="button" class="btn primary" id="adminAddPackBtn">+3 Queries (₹100 Pack)</button>
               <button type="button" class="btn success" id="adminAddMockPdfBtn">+1 Mock PDF (₹100)</button>
               <button type="button" class="btn" id="adminTogglePaywallBtn">Paywall: OFF (Click to Turn ON)</button>
+            </div>
+
+            <div class="card admin-free-mode-card" style="margin-top: 14px; padding: 14px; border-radius: 12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                <div>
+                  <h3 style="margin:0 0 4px;">Free Mode / Paywall Control</h3>
+                  <p class="muted-sm" style="margin:0;">
+                    फ्री टेस्टिंग मोड ऑन रहने पर छात्रों को बिना पेमेंट एक्सेस मिलेगा; ऑफ करने पर कोटा/पेवॉल लागू होगा।
+                  </p>
+                </div>
+                <span class="badge" id="freeModeIndicator">Mode: Checking...</span>
+              </div>
+              <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px;">
+                <label class="toggle-row" style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
+                  <input type="checkbox" id="adminFreeModeToggle" />
+                  <span>Free Mode (ON / OFF)</span>
+                </label>
+                <button type="button" class="btn primary" id="adminSaveFreeModeBtn">Save Free Mode State</button>
+              </div>
+              <div id="adminFreeModeStatus" class="muted-sm" style="margin-top:8px;"></div>
             </div>
 
             <div class="admin-github-push" style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -720,7 +836,7 @@
                   <strong>Official Portals:</strong>
                   <a href="https://jeemain.nta.nic.in/" target="_blank" rel="noopener noreferrer">NTA JEE Main</a>
                   <span>|</span>
-                  <a href="https://josaa.nic.in/" target="_blank" rel="noopener noreferrer">JoSAA</a>
+                  <a href="https://josaa.nic.in/seat-matrix/" target="_blank" rel="noopener noreferrer">JoSAA</a>
                 </div>
                 <span class="sbm-hours">Counselling Hours: Mon–Sat, 10:00 AM – 7:00 PM IST</span>
               </div>
