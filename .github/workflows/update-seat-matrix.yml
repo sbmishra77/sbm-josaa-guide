@@ -1,0 +1,108 @@
+name: Auto Update JoSAA Seat Matrix
+
+on:
+  schedule:
+   - cron: "0 2 * * *"
+   workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  sync-seat-matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Fetch and parse JoSAA seat matrix into Data/seat_matrix_2026.json
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            (async () => {
+              const url = "https://josaa.admissions.nic.in/applicant/seatmatrix/seatmatrixinfo.aspx";
+              let html = "";
+              try {
+                const res = await fetch(url, {
+                  headers: { "User-Agent": "Mozilla/5.0 (compatible; SBM-JoSAA-Sync/1.0)" }
+                });
+                if (!res.ok) {
+                  console.log("JoSAA fetch status:", res.status, "- keeping existing JSON.");
+                  process.exit(0);
+                }
+                html = await res.text();
+              } catch (err) {
+                console.log("Fetch error:", err.message, "- keeping existing JSON.");
+                process.exit(0);
+              }
+
+              const rowMatches = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+              const seatCols = [
+                "OPEN",
+                "OPEN-PwD",
+                "GEN-EWS",
+                "GEN-EWS-PwD",
+                "SC",
+                "SC-PwD",
+                "ST",
+                "ST-PwD",
+                "OBC-NCL",
+                "OBC-NCL-PwD"
+              ];
+              const rows = [];
+
+              for (const tr of rowMatches) {
+                const cells = [...tr.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)]
+                  .map((m) => m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+                if (cells.length >= 6 && !cells[0].toLowerCase().includes("institute name")) {
+                  const institute = cells[0] || "";
+                  const program = cells[1] || "";
+                  const quota = cells[2] || "AI";
+                  const gender = cells[3] || "Gender-Neutral";
+
+                  seatCols.forEach((cat, idx) => {
+                    const val = Number((cells[4 + idx] || "0").replace(/[^0-9]/g, ""));
+                    if (institute && program && Number.isFinite(val) && val > 0) {
+                      rows.push({
+                        institute,
+                        program,
+                        quota,
+                        seat_type: cat,
+                        gender,
+                        seats: val
+                      });
+                    }
+                  });
+                }
+              }
+
+              if (!rows.length) {
+                console.log("No parsed rows (ASP.NET postback/ViewState may be required) - keeping existing JSON.");
+                process.exit(0);
+              }
+
+              const outPath = path.join("Data", "seat_matrix_2026.json");
+              fs.mkdirSync(path.dirname(outPath), { recursive: true });
+              fs.writeFileSync(outPath, JSON.stringify(rows, null, 2) + "\n", "utf8");
+              console.log("Updated rows:", rows.length);
+            })();
+          '
+
+      - name: Commit updated seat matrix if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Data/seat_matrix_2026.json
+          if git diff --staged --quiet; then
+            echo "No changes in seat_matrix_2026.json"
+          else
+            git commit -m "chore: auto-update JoSAA 2026 seat matrix"
+            git push
+          fi
