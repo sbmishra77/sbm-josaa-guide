@@ -1,9 +1,7 @@
 name: Auto Update JoSAA Seat Matrix
 
 on:
-  schedule:
-   - cron: "0 2 * * *"
-   workflow_dispatch: {}
+  workflow_dispatch: {}
 
 permissions:
   contents: write
@@ -20,7 +18,7 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Fetch and parse JoSAA seat matrix into Data/seat_matrix_2026.json
+      - name: Fetch JoSAA seat matrix into Data/seat_matrix_2026.json
         run: |
           node -e '
             const fs = require("fs");
@@ -84,7 +82,7 @@ jobs:
               }
 
               if (!rows.length) {
-                console.log("No parsed rows (ASP.NET postback/ViewState may be required) - keeping existing JSON.");
+                console.log("No parsed rows - keeping existing JSON.");
                 process.exit(0);
               }
 
