@@ -139,6 +139,8 @@ function initFirebase() {
     }
 
     await checkAdminRole(user);
+    bindFreeModeControlEvents();
+    await syncFreeModeControlFromFirestore();
 
     if (isAdmin && typeof loadAdminDashboard === "function") {
       await loadAdminDashboard();
@@ -217,6 +219,97 @@ async function checkAdminRole(user) {
   }
 }
 
+function getFreeModeControlElements() {
+  const badge = document.getElementById("freeModeIndicator");
+  const saveBtn =
+    document.getElementById("saveFreeModeBtn") ||
+    [...document.querySelectorAll("button")].find((b) =>
+      (b.textContent || "").includes("Save Free Mode State")
+    );
+  const checkbox =
+    document.getElementById("freeModeToggle") ||
+    document.getElementById("freeModeCheckbox") ||
+    saveBtn?.closest("div, section, form")?.querySelector('input[type="checkbox"]');
+
+  return { badge, saveBtn, checkbox };
+}
+
+function setFreeModeIndicatorText(text) {
+  const { badge } = getFreeModeControlElements();
+  if (badge) badge.textContent = text;
+}
+
+async function syncFreeModeControlFromFirestore() {
+  const { checkbox } = getFreeModeControlElements();
+  setFreeModeIndicatorText("Mode: Checking...");
+
+  if (!db) {
+    setFreeModeIndicatorText(PAYWALL_ENABLED ? "Mode: Paywall ON" : "Mode: Free Mode ON");
+    return;
+  }
+
+  try {
+    const snap = await db.collection("app_config").doc("access_control").get();
+    const hasRemote = snap.exists && typeof snap.data()?.paywallEnabled === "boolean";
+    const remotePaywall = hasRemote ? Boolean(snap.data().paywallEnabled) : PAYWALL_ENABLED;
+
+    PAYWALL_ENABLED = remotePaywall;
+    try {
+      localStorage.setItem(PAYWALL_STORAGE_KEY, String(PAYWALL_ENABLED));
+    } catch { /* ignore */ }
+
+    if (checkbox) checkbox.checked = !PAYWALL_ENABLED;
+    updateQuotaUI();
+    setFreeModeIndicatorText(PAYWALL_ENABLED ? "Mode: Paywall ON" : "Mode: Free Mode ON");
+  } catch (err) {
+    console.warn("Free mode sync warning:", err);
+    if (checkbox) checkbox.checked = !PAYWALL_ENABLED;
+    setFreeModeIndicatorText(PAYWALL_ENABLED ? "Mode: Paywall ON" : "Mode: Free Mode ON");
+  }
+}
+
+function bindFreeModeControlEvents() {
+  const { saveBtn, checkbox } = getFreeModeControlElements();
+
+  if (checkbox && checkbox.dataset.bound !== "1") {
+    checkbox.dataset.bound = "1";
+    checkbox.addEventListener("change", () => {
+      const freeModeOn = checkbox.checked;
+      setFreeModeIndicatorText(freeModeOn ? "Mode: Free Mode ON (Unsaved)" : "Mode: Paywall ON (Unsaved)");
+    });
+  }
+
+  if (saveBtn && saveBtn.dataset.bound !== "1") {
+    saveBtn.dataset.bound = "1";
+    saveBtn.addEventListener("click", async () => {
+      const statusEl = document.getElementById("adminStatusMsg");
+      if (!isAdmin) {
+        if (statusEl) statusEl.textContent = "पहले Admin अकाउंट से लॉगिन करें।";
+        return;
+      }
+
+      const freeModeOn = Boolean(checkbox?.checked);
+      const nextPaywallEnabled = !freeModeOn;
+      const oldText = saveBtn.textContent;
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
+
+      try {
+        await setPaywallEnabled(nextPaywallEnabled);
+        setFreeModeIndicatorText(freeModeOn ? "Mode: Free Mode ON" : "Mode: Paywall ON");
+      } catch (err) {
+        console.error("Save Free Mode State failed:", err);
+        setFreeModeIndicatorText("Mode: Save Error");
+        if (statusEl) statusEl.textContent = `Free Mode सेव नहीं हो सका: ${err.message || err}`;
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = oldText;
+      }
+    });
+  }
+}
+
 async function setPaywallEnabled(enabled) {
   PAYWALL_ENABLED = Boolean(enabled);
   try {
@@ -267,6 +360,75 @@ async function setStudentPaidStatus(uid, isPaid) {
   }
 }
 
+async function setAllUsersFreeMode(freeModeOn) {
+  if (!isAdmin || !db || !currentUser) {
+    throw new Error("पहले Admin अकाउंट से लॉगिन करें।");
+  }
+  const enableFree = Boolean(freeModeOn);
+  await setPaywallEnabled(!enableFree);
+
+  const { checkbox } = getFreeModeControlElements();
+  if (checkbox) checkbox.checked = enableFree;
+  setFreeModeIndicatorText(enableFree ? "Mode: Free Mode ON" : "Mode: Paywall ON");
+
+  const modeStatusEl = document.getElementById("adminFreeModeStatus");
+  if (modeStatusEl) {
+    modeStatusEl.textContent = enableFree
+      ? "सभी यूज़र्स के लिए Free Mode ON हो गया (Firestore app_config/access_control अपडेटेड)।"
+      : "सभी यूज़र्स के लिए Paywall Mode ON हो गया (3 Free + Pack/VIP लागू)।";
+  }
+}
+
+window.setUserAccessMode = async function (uid, mode) {
+  if (!isAdmin || !db || !uid) return;
+  const statusEl = document.getElementById("adminStatusMsg");
+  const userRef = db.collection("users").doc(uid);
+
+  if (mode === "vip") {
+    await userRef.set(
+      {
+        isPaid: true,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        updatedBy: currentUser?.uid || "admin"
+      },
+      { merge: true }
+    );
+  } else if (mode === "pack3") {
+    await addStudentQueryPack(uid, 3, "admin-quick-pack");
+  } else if (mode === "pdf1") {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(userRef);
+      const cur = snap.exists ? Number(snap.data()?.mockPdfCredits || 0) : 0;
+      tx.set(
+        userRef,
+        {
+          mockPdfCredits: cur + 1,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedBy: currentUser?.uid || "admin"
+        },
+        { merge: true }
+      );
+    });
+  } else if (mode === "reset_free") {
+    await userRef.set(
+      {
+        isPaid: false,
+        freeQueriesUsed: 0,
+        paidQueryCredits: 0,
+        mockPdfCredits: 0,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        updatedBy: currentUser?.uid || "admin"
+      },
+      { merge: true }
+    );
+  }
+
+  if (statusEl) {
+    statusEl.textContent = `UID ${uid} पर "${mode}" लागू हो गया।`;
+  }
+  await loadAdminDashboard();
+};
+
 async function addStudentQueryPack(uid, packSize = 3, utrRef = "") {
   if (!isAdmin || !db || !uid) return;
   const userRef = db.collection("users").doc(uid);
@@ -300,6 +462,180 @@ async function addStudentQueryPack(uid, packSize = 3, utrRef = "") {
   }
 }
 
+const UPI_PAYEE_ID = "shashibhushan.mshr-3@okaxis";
+const UPI_PAYEE_NAME = "Dr SB Mishra";
+
+function buildUpiQrUrl(amount = 100, packCode = "3Q") {
+  const uidTag = currentUser?.uid ? currentUser.uid.slice(0, 8) : "GUEST";
+  const tn = encodeURIComponent(`SBM_${uidTag}_${packCode}`);
+  const pn = encodeURIComponent(UPI_PAYEE_NAME);
+  const pa = encodeURIComponent(UPI_PAYEE_ID);
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${Number(amount).toFixed(2)}&cu=INR&tn=${tn}`;
+}
+
+function renderDynamicQr(containerId, amount = 100, packCode = "3Q") {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+
+  if (!currentUser) {
+    box.innerHTML = `<div class="muted-sm">अपनी UID के साथ ₹100 QR जनरेट करने के लिए पहले Login करें।</div>`;
+    return;
+  }
+
+  const upiUrl = buildUpiQrUrl(amount, packCode);
+  box.innerHTML = "";
+
+  if (typeof window.QRCode === "function") {
+    new window.QRCode(box, { text: upiUrl, width: 168, height: 168 });
+  } else {
+    const img = document.createElement("img");
+    img.alt = "UPI QR Code";
+    img.width = 168;
+    img.height = 168;
+    img.src = `https://api.qrserver.com/v1/create-qr-code/?size=168x168&data=${encodeURIComponent(upiUrl)}`;
+    box.appendChild(img);
+  }
+}
+
+async function loadAdminPayments() {
+  const tbody = document.getElementById("adminPaymentsBody");
+  if (!tbody || !db || !isAdmin) return;
+
+  tbody.innerHTML = `<tr><td colspan="6">पेमेंट रिकॉर्ड्स लोड हो रहे हैं...</td></tr>`;
+
+  try {
+    const snap = await db.collection("payment_requests").limit(200).get();
+    const items = [];
+    snap.forEach((doc) => items.push({ id: doc.id, data: doc.data() || {} }));
+
+    items.sort((a, b) => {
+      const ta = a.data.createdAt?.toMillis ? a.data.createdAt.toMillis() : 0;
+      const tb = b.data.createdAt?.toMillis ? b.data.createdAt.toMillis() : 0;
+      return tb - ta;
+    });
+
+    tbody.innerHTML = items.length
+      ? items.map(({ id, data: d }) => {
+          const status = d.status || "pending";
+          const packType = d.packType || "queries_3";
+          const credits = Number(d.packCredits || d.packQueries || 3);
+          const uid = d.uid || "";
+          const email = d.email || d.userEmail || "-";
+          const amount = Number(d.amount || 100);
+          const utr = d.utr || "-";
+          const packLabel =
+            packType === "mock_pdf"
+              ? `Mock PDF (+${Number(d.mockPdfCredits || 1)})`
+              : `Queries (+${credits})`;
+
+          const actionButtons =
+            status === "pending"
+              ? `
+                <button type="button" onclick="approvePaymentRequest('${escapeHtml(id)}')">Approve</button>
+                <button type="button" onclick="rejectPaymentRequest('${escapeHtml(id)}')">Reject</button>
+              `
+              : `<span>${escapeHtml(status)}</span>`;
+
+          return `
+            <tr>
+              <td>
+                ${escapeHtml(email)}<br>
+                <small><code>${escapeHtml(uid)}</code></small>
+              </td>
+              <td>${escapeHtml(packLabel)}</td>
+              <td>₹${amount.toLocaleString()}</td>
+              <td><code>${escapeHtml(utr)}</code></td>
+              <td>${escapeHtml(status)}</td>
+              <td style="display:flex; gap:4px; flex-wrap:wrap;">
+                ${actionButtons}
+              </td>
+            </tr>
+          `;
+        }).join("")
+      : `<tr><td colspan="6">अभी कोई पेमेंट रिकॉर्ड नहीं मिला।</td></tr>`;
+  } catch (err) {
+    console.error("loadAdminPayments error:", err);
+    tbody.innerHTML = `<tr><td colspan="6">पेमेंट रिकॉर्ड्स लोड नहीं हो सके: ${escapeHtml(err?.message || String(err))}</td></tr>`;
+  }
+}
+
+window.approvePaymentRequest = async function (reqId) {
+  if (!db || !isAdmin || !reqId) return;
+  const reqRef = db.collection("payment_requests").doc(reqId);
+
+  await db.runTransaction(async (tx) => {
+    const reqSnap = await tx.get(reqRef);
+    if (!reqSnap.exists) return;
+    const req = reqSnap.data() || {};
+    if (req.status !== "pending") return;
+
+    const userRef = db.collection("users").doc(req.uid);
+    const userSnap = await tx.get(userRef);
+    const u = userSnap.exists ? userSnap.data() || {} : {};
+
+    if (req.packType === "mock_pdf") {
+      const nextPdf = Number(u.mockPdfCredits || 0) + Number(req.packCredits || 1);
+      tx.set(userRef, { mockPdfCredits: nextPdf, lastMockPaymentUtr: req.utr || "" }, { merge: true });
+    } else {
+      const nextQ = Number(u.paidQueryCredits || 0) + Number(req.packQueries || req.packCredits || 3);
+      tx.set(userRef, { paidQueryCredits: nextQ, lastPaymentUtr: req.utr || "" }, { merge: true });
+    }
+
+    tx.update(reqRef, {
+      status: "approved",
+      verifiedBy: currentUser?.uid || "admin",
+      verifiedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  });
+
+  await loadAdminPayments();
+  await loadAdminDashboard();
+};
+
+window.rejectPaymentRequest = async function (reqId) {
+  if (!db || !isAdmin || !reqId) return;
+  await db.collection("payment_requests").doc(reqId).update({
+    status: "rejected",
+    verifiedBy: currentUser?.uid || "admin",
+    verifiedAt: firebase.firestore.FieldValue.serverTimestamp()
+  });
+  await loadAdminPayments();
+};
+
+document.getElementById("adminRefreshPaymentsBtn")?.addEventListener("click", loadAdminPayments);
+
+document.getElementById("submitMockUtrBtn")?.addEventListener("click", async () => {
+  const input = document.getElementById("mockPayUtrInput");
+  const statusEl = document.getElementById("mockUtrStatusMsg");
+  const utr = (input?.value || "").trim();
+
+  if (!currentUser || !db) {
+    if (statusEl) statusEl.textContent = "पहले Login करें ताकि आपका UID सेव हो सके।";
+    return;
+  }
+  if (utr.length < 6) {
+    if (statusEl) statusEl.textContent = "कृपया सही UTR / Transaction ID डालें।";
+    return;
+  }
+
+  try {
+    await db.collection("payment_requests").add({
+      uid: currentUser.uid,
+      email: currentUser.email || "",
+      amount: 100,
+      packType: "mock_pdf",
+      packCredits: 1,
+      utr,
+      status: "pending",
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    if (input) input.value = "";
+    if (statusEl) statusEl.textContent = "UTR दर्ज हो गया। Admin वेरिफ़िकेशन के बाद Mock PDF क्रेडिट जुड़ जाएगा।";
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `त्रुटि: ${err.message || err}`;
+  }
+});
+
 function openModal(mode = "auth") {
   const authSec = document.getElementById("authSection");
   const paySec = document.getElementById("paywallSection");
@@ -308,6 +644,7 @@ function openModal(mode = "auth") {
 
   if (authSec) authSec.style.display = mode === "auth" ? "block" : "none";
   if (paySec) paySec.style.display = mode === "paywall" ? "block" : "none";
+  if (mode === "paywall") renderDynamicQr("paywallDynamicQr", 100, "3Q");
   if (msg) msg.textContent = "";
   if (modal) modal.classList.add("open");
 }
@@ -1156,6 +1493,11 @@ async function loadAdminDashboard() {
     if (statusEl) {
       statusEl.textContent = `Dashboard अपडेटेड: कुल ${docs.length} यूज़र रिकॉर्ड मिले।`;
     }
+
+        if (typeof loadAdminPayments === "function") {
+      await loadAdminPayments();
+    }
+
   } catch (err) {
     console.error("loadAdminDashboard error:", err);
     if (tbody) {
@@ -1965,6 +2307,7 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
     if (!canPrint) {
       if (paymentBox) {
         paymentBox.style.display = "flex";
+        renderDynamicQr("mockDynamicQr", 100, "PDF");
         paymentBox.scrollIntoView({ behavior: "smooth", block: "center" });
       }
       return;
@@ -1989,7 +2332,16 @@ document.getElementById("submitUtrBtn")?.addEventListener("click", async () => {
     window.print();
   });
 
-  unlockBtn?.addEventListener("click", () => {
+    unlockBtn?.addEventListener("click", () => {
+    const canPrint = Boolean(userProfile?.isPaid) || Number(userProfile?.mockPdfCredits || 0) > 0;
+    const statusEl = document.getElementById("mockUtrStatusMsg");
+    if (!canPrint) {
+      renderDynamicQr("mockDynamicQr", 100, "PDF");
+      if (statusEl) {
+        statusEl.textContent = "पहले ₹100 UPI QR से भुगतान करके UTR भेजें; Admin Approve करने के बाद ही PDF खुलेगी।";
+      }
+      return;
+    }
     const summary = computeSummary();
     if (!summary) return;
     buildPrintReport();
@@ -2749,4 +3101,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   );
   loadSeatMatrix2026().then(populateSeatInstituteDropdown);
+  bindFreeModeControlEvents();
+  syncFreeModeControlFromFirestore();
 });

@@ -121,7 +121,7 @@
         </div>
       </div>
 
-      <div id="paywallSection" style="display:none;">
+            <div id="paywallSection" style="display:none;">
         <div class="eyebrow">Quota Reached</div>
         <h2>आपकी 3 फ़्री क्वेरीज़ पूरी हो गईं</h2>
         <p class="muted-sm">
@@ -133,18 +133,17 @@
         </div>
         <div class="stack">
           <button type="button" class="btn success" id="payNowBtn">Pay &amp; Unlock (Razorpay / UPI)</button>
-          <div class="qr-box">
-            <img
-              src="assets/upi-qr.jpeg"
-              alt="UPI QR Code (₹100 Pack)"
-              class="qr-img"
-              onerror="this.style.display='none';"
-            />
+
+          <div class="qr-box" style="flex-direction:column; align-items:flex-start; gap:10px;">
             <div>
               <strong>₹100 में +3 Queries Pack (Zero-Cost UPI)</strong>
-              <p class="note">UPI ID: <code>sbm-counselling@upi</code> (या अपना UPI ID रखें)। भुगतान के बाद UTR/Ref नंबर नीचे दर्ज करें।</p>
+              <p class="note">
+                UPI ID: <code>shashibhushan.mshr-3@okaxis</code> — नीचे दिए गए QR से ₹100 स्कैन करें (UID ऑटो-रेफ़रेंस के साथ), फिर UTR/Ref नंबर दर्ज करें।
+              </p>
             </div>
+            <div id="paywallDynamicQr" style="margin:4px 0;"></div>
           </div>
+
           <div class="stack">
             <input type="text" id="payUtrInput" placeholder="UTR / Transaction Ref Number (12 अंक)" />
             <button type="button" class="btn primary" id="submitUtrBtn">UTR भेजें / वेरिफ़िकेशन के लिए दर्ज करें</button>
@@ -648,6 +647,34 @@
               </table>
             </div>
           </div>
+                    <!-- Payment Verification Queue & Ledger -->
+          <div class="panel" id="adminPaymentsPanel" style="margin-top: 20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <div>
+                <h3>Payment Verification Queue &amp; Ledger</h3>
+                <p class="muted-sm">छात्रों के ₹100 (+3 Queries / Mock PDF) UTR रिकॉर्ड्स — यहाँ से Approve या Reject करें।</p>
+              </div>
+              <button type="button" class="btn secondary" id="adminRefreshPaymentsBtn">Refresh Payments</button>
+            </div>
+            <div style="overflow-x:auto; margin-top:12px;">
+              <table class="data-table" id="adminPaymentsTable">
+                <thead>
+                  <tr>
+                    <th>Student / UID</th>
+                    <th>Pack</th>
+                    <th>Amount</th>
+                    <th>UTR / Ref</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="adminPaymentsBody">
+                  <tr><td colspan="6">Admin लॉगिन के बाद पेमेंट रिकॉर्ड्स दिखेंगे...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
         </section>
 
         <!-- VIEW 7: MOCK TEST ANALYSIS TOOL (MULTI-TEST + COACHING REPORT + ₹100 PDF) -->
@@ -702,17 +729,20 @@
               अंक जोड़कर <strong>Generate Analysis Summary</strong> दबाएँ।
             </div>
 
-            <!-- ₹100 Payment QR Gate (PDF डाउनलोड के लिए) -->
-            <div id="mockPaymentBox" class="support-box" style="display:none; margin-top:16px; border:2px dashed #6d4aff; border-radius:12px;">
+    <!-- ₹100 Payment QR Gate (PDF डाउनलोड के लिए) -->
+            <div id="mockPaymentBox" class="support-box" style="display:none; margin-top:16px; border:2px dashed #6d4aff; border-radius:12px; flex-direction:column; align-items:flex-start; gap:10px;">
               <h3>₹100 Payment Required for Detailed PDF Analysis</h3>
-              <img src="assets/upi-qr.jpeg" alt="₹100 Mock Analysis UPI QR" class="qr-img" />
-              <div>
-                <p><strong>UPI ID:</strong> sbm-predictor@upi <em>(अपनी असली UPI ID डालें)</em></p>
-                <p class="muted-sm">
-                  भुगतान के बाद अपना <strong>Firebase Auth UID</strong> और <strong>UTR</strong> एडमिन को भेजें, या नीचे Demo/Admin अनलॉक का उपयोग करें।
-                </p>
-                <button type="button" class="btn primary" id="unlockMockPdfBtn">I Have Paid / Print PDF (Admin Verified)</button>
+              <p class="note">
+                <strong>UPI ID:</strong> <code>shashibhushan.mshr-3@okaxis</code> — अपनी UID के साथ बने नीचे वाले ₹100 QR को स्कैन करें, फिर UTR/Transaction ID भेजें।
+              </p>
+              <div id="mockDynamicQr" style="margin:6px 0;"></div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; width:100%;">
+                <input type="text" id="mockPayUtrInput" placeholder="12-अंकों का UTR / Transaction ID डालें" maxlength="40" />
+                <button type="button" class="btn success" id="submitMockUtrBtn">UTR भेजें (Verify के लिए)</button>
               </div>
+              <p class="note" id="mockUtrStatusMsg"></p>
+              <button type="button" class="btn primary" id="unlockMockPdfBtn">I Have Paid / Print PDF (Admin Verified)</button>
+            </div>
             </div>
           </div>
           <!-- Printable Mock Analysis Report (केवल Print/PDF के समय दिखेगा) -->
